@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.156.1";
+const FH_VERSION = "0.157.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -842,6 +842,7 @@ class FaberHome extends HTMLElement {
     }
     if (!this._built) { this._built = true; this._build(); }
     else { this._updateLive(); }
+    this._aggTotCasa();
     // Le card figlie sono card HA vere: vogliono l'oggetto hass a ogni giro.
     this._cardEls.forEach(el => { el.hass = hass; });
     this._controllaAnomalie();
@@ -5014,6 +5015,9 @@ class FaberHome extends HTMLElement {
     const ord = this._ordinaStanze, mod = this._modificaStanze;
     box.innerHTML = `<style>${FH_ARTE_CSS}</style>
       <div class="fh-stanzetop">
+        ${this._totCasaId() ? `<button type="button" class="fh-ordbtn fh-totcasa" data-totcasa title="Consumo di tutta la casa (contatore generale)">
+          <ha-icon icon="mdi:flash"></ha-icon><span>${fhEsc(this._totCasaTesto())}</span>
+        </button>` : ""}
         <button type="button" class="fh-ordbtn${mod ? " on" : ""}" data-modifica>
           <ha-icon icon="${mod ? "mdi:check" : "mdi:pencil-outline"}"></ha-icon>${mod ? "Fatto" : "Modifica"}
         </button>
@@ -5068,6 +5072,9 @@ class FaberHome extends HTMLElement {
     const salvaSeServe = () => {
       if (this._stanzeMosse) { this._stanzeMosse = false; this._save(true); }
     };
+    const tc = box.querySelector("[data-totcasa]");
+    if (tc) tc.addEventListener("click", () => this.dispatchEvent(new CustomEvent("hass-more-info",
+      { bubbles: true, composed: true, detail: { entityId: this._totCasaId() } })));
     box.querySelector("[data-modifica]").addEventListener("click", () => {
       this._modificaStanze = !this._modificaStanze;
       if (this._modificaStanze) this._ordinaStanze = false;
@@ -5151,6 +5158,42 @@ class FaberHome extends HTMLElement {
       }
     });
     chiusura.observe(this.querySelector(".fh-app"), { childList: true });
+  }
+
+  // Il consumo di tutta la casa, dal contatore generale: lo stesso sensore
+  // "totale" della card Carichi (faber-carichi) di questa configurazione.
+  // Non e la somma delle stanze: il generale vede anche quello che non ha
+  // una presa misurata. (29/11/26, chiesto da Cristian per il foglio Stanze)
+  _totCasaId() {
+    if (this._totCasaCache !== undefined && this._totCasaCfg === this._cfg) return this._totCasaCache;
+    let tot = null;
+    const gira = cd => {
+      if (!cd || typeof cd !== "object" || tot) return;
+      if (cd.type === "custom:faber-carichi" && cd.totale) { tot = cd.totale; return; }
+      ["cards", "rows", "cols"].forEach(k => { if (Array.isArray(cd[k])) cd[k].forEach(gira); });
+      if (cd.card) gira(cd.card);
+    };
+    ((this._cfg && this._cfg.pages) || []).forEach(p => (p.rows || []).forEach(gira));
+    this._totCasaCfg = this._cfg;
+    this._totCasaCache = tot;
+    return tot;
+  }
+
+  _totCasaTesto() {
+    const id = this._totCasaId();
+    const st = id && this._hass && this._hass.states[id];
+    if (!st || st.state === "unavailable" || st.state === "unknown") return "Casa —";
+    const v = parseFloat(st.state);
+    if (!isFinite(v)) return "Casa —";
+    const u = String((st.attributes || {}).unit_of_measurement || "W").toLowerCase();
+    return fhNumW(u === "kw" ? v * 1000 : v);
+  }
+
+  _aggTotCasa() {
+    const el = this.querySelector("[data-totcasa] span");
+    if (!el) return;
+    const t = this._totCasaTesto();
+    if (el.textContent !== t) el.textContent = t;
   }
 
   // Modifica sensore temperatura e consumi della stanza
@@ -7381,6 +7424,9 @@ const FH_CSS = `
     border:1px solid var(--fh-stroke,rgba(255,255,255,.14));background:rgba(255,255,255,.06)}
   .fh-ordbtn ha-icon{--mdc-icon-size:16px}
   .fh-ordbtn.on{background:#ffb020;border-color:#ffb020;color:#1c1400}
+  .fh-ordbtn{white-space:nowrap;flex:0 0 auto}
+  .fh-totcasa{font-variant-numeric:tabular-nums}
+  .fh-totcasa ha-icon{color:#ffb020}
   .fh-stanza.ord{cursor:default}
   .fh-frecce{display:flex;flex-wrap:wrap;justify-content:center;gap:4px;margin-top:6px}
   .fh-frecce button{width:28px;height:25px;border-radius:8px;cursor:pointer;font:inherit;font-size:12px;
