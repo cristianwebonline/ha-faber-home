@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.157.0";
+const FH_VERSION = "0.158.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -15428,6 +15428,25 @@ const FHT_CSS = `
   .fhr-num{display:flex;align-items:center;gap:6px;flex:0 0 auto;align-self:center}
   .fhr-num .fhf-tasto{width:36px;height:34px;padding:0;font-size:17px;line-height:1}
   .fhr-num .fhf-val{min-width:52px;text-align:center}
+  /* Foglio «Regola», un'ora da cambiare (input_datetime) sulla riga stessa. */
+  .fhr-ora{flex:0 0 auto;align-self:center;width:96px;box-sizing:border-box;padding:7px 8px;border-radius:11px;font:inherit;
+    font-size:15px;font-weight:900;color:inherit;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06)}
+  .fhf-scrim.chiaro .fhr-ora{background:#fff;border-color:rgba(15,23,42,.18)}
+  /* Foglio «Regola», un GIORNO con le sue due ore (30/11/26, stufa pellet P1).
+     Chiuso: «Lunedì · 17:30 → 01:00» e l'interruttore; il tocco lo apre con
+     le due ore da cambiare. Aperti tutti insieme erano un papiro. */
+  .fhr-gio{flex-direction:column;align-items:stretch;gap:0;padding:0}
+  .fhr-gio-t{display:flex;align-items:center;gap:11px;padding:9px 12px;cursor:pointer;min-width:0}
+  .fhr-gio-t .fhf-rig-ic{margin-top:0;width:32px;height:32px}
+  .fhr-gio-t b{font-size:13.5px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+  .fhr-gio-t b span{font-weight:800;color:var(--r-c)}
+  .fhr-gio.spento .fhr-gio-t b{opacity:.5}
+  .fhr-gio-fr{flex:0 0 auto;opacity:.5;transition:transform .2s;--mdc-icon-size:18px}
+  .fhr-gio.aperto .fhr-gio-fr{transform:rotate(180deg)}
+  .fhr-gio-p{display:flex;flex-direction:column;gap:8px;padding:0 12px 12px}
+  .fhr-gio-p .fho-c input{width:100%}
+  .fhr-gio-p .fhf-nota{font-size:11px}
+  .fhr-gio-p .fhf-nota b{opacity:1}
   /* I giorni della raccolta, scrivibili dentro la riga stessa. */
   .frf-in{width:100%;box-sizing:border-box;margin-top:3px;padding:7px 9px;border-radius:10px;font:inherit;font-size:13px;
     font-weight:800;color:inherit;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06)}
@@ -15847,12 +15866,55 @@ class FaberAutomazioni extends HTMLElement {
 
   _disegnaRegola(corpo, v) {
     const h = this._hass;
-    const voci = (v.regola || []).map(x => ({ x, r: this._leggi(x), st: h.states[x.entity] }));
-    const firma = JSON.stringify(voci.map(({ r, st }) => [r.on, r.valore, r.sub, st && st.state]));
+    const sx = e => (e && h.states[e]) || null;
+    const hhmm = s => (s && /^\d{1,2}:\d{2}/.test(s.state)) ? s.state.slice(0, 5).padStart(5, "0") : "--:--";
+    // Riga «giorno»: {giorno: input_boolean, nome, accende, spegne} (input_datetime).
+    const voci = (v.regola || []).map(x => x.giorno
+      ? { x, g: true, key: x.giorno, st: sx(x.giorno), acc: sx(x.accende), spe: sx(x.spegne) }
+      : { x, r: this._leggi(x), st: h.states[x.entity], key: x.entity });
+    const giorni = voci.filter(o => o.g);
+    if (!this._regApe) this._regApe = new Set();
+    const firma = JSON.stringify([voci.map(o => o.g ? [o.st && o.st.state, hhmm(o.acc), hhmm(o.spe)]
+      : [o.r.on, o.r.valore, o.r.sub, o.st && o.st.state]), [...this._regApe], this._regEsito || ""]);
     if (corpo.__firma === firma) return;
     corpo.__firma = firma;
+    // Il giorno in cui si stacca: l'ora di spegnimento prima (o uguale) di
+    // quella d'accensione vale per la notte dopo, cioe il giorno seguente.
+    const quandoStacca = o => {
+      const a = hhmm(o.acc), s = hhmm(o.spe);
+      if (s > a) return "la sera stessa alle " + s;
+      const k = giorni.indexOf(o);
+      const dopo = giorni[(k + 1) % giorni.length];
+      return "nella notte, " + (dopo ? String(dopo.x.nome || "").toLowerCase() : "il giorno dopo") + " alle " + s;
+    };
+    const rigaGiorno = (o, i) => {
+      const on = !!o.st && o.st.state === "on";
+      const aperto = this._regApe.has(o.key);
+      const esito = this._regEsito && this._regEsito.k === o.key ? this._regEsito.t : "";
+      return `<div class="fhf-riga fhr-gio${on ? "" : " spento"}${aperto ? " aperto" : ""}" style="--r-c:${on ? "#ffb020" : "#93a1b0"}">
+        <div class="fhr-gio-t" data-gapri="${i}">
+          <div class="fhf-rig-ic"><ha-icon icon="${fhEsc(o.x.icona || "mdi:calendar")}"></ha-icon></div>
+          <b>${fhEsc(o.x.nome || o.key)} <span>· ${hhmm(o.acc)} → ${hhmm(o.spe)}</span></b>
+          <ha-icon class="fhr-gio-fr" icon="mdi:chevron-down"></ha-icon>
+          ${o.st ? `<button type="button" class="fhf-sw${on ? " on" : ""}" data-rsw="${i}" aria-label="Accende in questo giorno"></button>`
+            : `<span class="fhf-val">non trovata</span>`}
+        </div>
+        ${aperto ? `<div class="fhr-gio-p">
+          <div class="fho-griglia">
+            <label class="fho-c"><span>Accende</span>
+              ${o.acc ? `<input type="time" data-gora="${i}" data-q="accende" value="${hhmm(o.acc)}">` : "<em>manca l'aiutante</em>"}</label>
+            <label class="fho-c"><span>Spegne</span>
+              ${o.spe ? `<input type="time" data-gora="${i}" data-q="spegne" value="${hhmm(o.spe)}">` : "<em>manca l'aiutante</em>"}</label>
+          </div>
+          <div class="fhf-nota">${on ? "Accende alle <b>" + hhmm(o.acc) + "</b>. " : "Questo giorno non accende (interruttore spento). "}Stacca
+            ${fhEsc(quandoStacca(o))}.${esito ? ` <b>${fhEsc(esito)}</b>` : ""}</div>
+        </div>` : ""}
+      </div>`;
+    };
     corpo.innerHTML = `${v.nota_regola ? `<div class="fhf-nota">${fhEsc(v.nota_regola)}</div>` : ""}
-      <div class="fhf-sez">${voci.map(({ x, r, st }, i) => {
+      <div class="fhf-sez">${voci.map((o, i) => {
+        if (o.g) return rigaGiorno(o, i);
+        const { x, r, st } = o;
         const dom = r.dom;
         let ctrl = "";
         if (!st) ctrl = `<span class="fhf-val">non trovata</span>`;
@@ -15862,11 +15924,14 @@ class FaberAutomazioni extends HTMLElement {
             <button type="button" class="fhf-tasto" data-piu="${i}" aria-label="Più">+</button></span>`;
         else if (dom === "input_boolean" || dom === "automation")
           ctrl = `<button type="button" class="fhf-sw${r.on ? " on" : ""}" data-rsw="${i}" aria-label="Attiva o spegni"></button>`;
+        else if (dom === "input_datetime") ctrl = `<input class="fhr-ora" type="time" data-ora="${i}" value="${hhmm(st)}">`;
         else if (r.valore) ctrl = `<span class="fhf-val">${fhEsc(r.valore)}</span>`;
-        const col = r.on ? "#ffb020" : dom === "input_number" ? "#47b5ff" : "#93a1b0";
-        const sub = dom === "automation" ? r.sub : (x.nota || "");
+        const col = r.on ? "#ffb020" : dom === "input_number" || dom === "input_datetime" ? "#47b5ff" : "#93a1b0";
+        const esito = this._regEsito && this._regEsito.k === x.entity ? this._regEsito.t : "";
+        const sub = dom === "automation" ? r.sub : (x.nota || "") + (esito ? (x.nota ? " · " : "") + esito : "");
+        const icona = !x.icona && dom === "input_datetime" ? "mdi:clock-outline" : r.icona;
         return `<div class="fhf-riga" style="--r-c:${col}">
-          <div class="fhf-rig-ic"><ha-icon icon="${fhEsc(r.icona)}"></ha-icon></div>
+          <div class="fhf-rig-ic"><ha-icon icon="${fhEsc(icona)}"></ha-icon></div>
           <div class="fhf-rig-t"><b>${fhEsc(r.nome)}</b>${sub ? `<small>${fhEsc(sub)}</small>` : ""}</div>${ctrl}</div>`;
       }).join("")}</div>`;
     const cambia = (i, verso) => {
@@ -15881,15 +15946,50 @@ class FaberAutomazioni extends HTMLElement {
       fhVibra(8);
       this._hass.callService("input_number", "set_value", { entity_id: voci[i].x.entity, value: nuovo });
     };
+    // Un'ora cambiata si salva subito sull'aiutante. La riga dice «Salvato»
+    // quando Home Assistant ha risposto, «Non salvato» se ha dato errore.
+    const salvaOra = async (ent, key, val) => {
+      if (!/^\d{2}:\d{2}$/.test(val) || !ent || !this._hass.states[ent]) return;
+      fhVibra(8);
+      const esito = t => {
+        this._regEsito = { k: key, t };
+        const ridisegna = () => { if (this._fogR && this._fogR.f.aperto()) { this._fogR.f.corpo.__firma = null;
+          this._disegnaRegola(this._fogR.f.corpo, this._fogR.v); } };
+        ridisegna();
+        clearTimeout(this._regEsitoT);
+        this._regEsitoT = setTimeout(() => { this._regEsito = null; ridisegna(); }, 4000);
+      };
+      try {
+        await this._hass.callService("input_datetime", "set_datetime", { entity_id: ent, time: val + ":00" });
+        esito("Salvato ✓");
+      } catch (e) {
+        esito("Non salvato: " + ((e && e.message) || e));
+      }
+    };
     corpo.querySelectorAll("[data-meno]").forEach(b => b.onclick = e => { e.stopPropagation(); cambia(+b.dataset.meno, -1); });
     corpo.querySelectorAll("[data-piu]").forEach(b => b.onclick = e => { e.stopPropagation(); cambia(+b.dataset.piu, +1); });
     corpo.querySelectorAll("[data-rsw]").forEach(b => b.onclick = e => {
       e.stopPropagation();
-      const x = voci[+b.dataset.rsw].x, st = h.states[x.entity];
+      const x = voci[+b.dataset.rsw].x, ent = x.giorno || x.entity, st = h.states[ent];
       if (!st) return;
       fhVibra(10);
-      const dom = x.entity.split(".")[0];
-      this._hass.callService(dom, st.state === "on" ? "turn_off" : "turn_on", { entity_id: x.entity });
+      const dom = ent.split(".")[0];
+      this._hass.callService(dom, st.state === "on" ? "turn_off" : "turn_on", { entity_id: ent });
+    });
+    corpo.querySelectorAll("[data-gapri]").forEach(b => b.onclick = () => {
+      const k = voci[+b.dataset.gapri].key;
+      fhVibra(6);
+      if (this._regApe.has(k)) this._regApe.delete(k); else this._regApe.add(k);
+      corpo.__firma = null;
+      this._disegnaRegola(corpo, v);
+    });
+    corpo.querySelectorAll("[data-gora]").forEach(inp => inp.onchange = () => {
+      const o = voci[+inp.dataset.gora];
+      salvaOra(o.x[inp.dataset.q], o.key, inp.value);
+    });
+    corpo.querySelectorAll("[data-ora]").forEach(inp => inp.onchange = () => {
+      const x = voci[+inp.dataset.ora].x;
+      salvaOra(x.entity, x.entity, inp.value);
     });
   }
 
