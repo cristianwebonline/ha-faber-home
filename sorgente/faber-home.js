@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.158.0";
+const FH_VERSION = "0.159.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -3560,6 +3560,7 @@ class FaberHome extends HTMLElement {
       { g: "Faber", n: "Smart Card (tela)", i: "mdi:palette-swatch-outline", c: { type: "custom:smart-card", name: "Smart Card", canvas: { w: 100, h: 50 }, elements: [] } },
       { g: "Faber", n: "Cancello (con timer)", i: "mdi:gate", c: { type: "custom:faber-cancello", name: "Cancello" } },
       { g: "Faber", n: "Fuori casa (automazione)", i: "mdi:shield-home", c: { type: "custom:faber-fuoricasa", name: "Fuori casa", entity: "" } },
+      { g: "Faber", n: "Simulazione presenza", i: "mdi:home-lightbulb-outline", c: { type: "custom:faber-simulazione", name: "Simulazione presenza", entity: "input_boolean.simulazione_presenza", automazione: "automation.simulazione_presenza_luci_di_casa" } },
       { g: "Faber", n: "Automazioni e sistema", i: "mdi:robot-happy-outline", c: { type: "custom:faber-automazioni", name: "Automazioni", compatta: true, gruppi: [] } },
       { g: "Faber", n: "Rifiuti porta a porta", i: "mdi:recycle", c: { type: "custom:faber-rifiuti", name: "Rifiuti", calendario: { lun: "", mar: "", mer: "", gio: "", ven: "", sab: "", dom: "" } } },
       { g: "Faber", n: "Manuali e libretti", i: "mdi:book-open-page-variant", c: { type: "custom:faber-manuali", name: "Manuali", voci: [] } },
@@ -3621,6 +3622,7 @@ class FaberHome extends HTMLElement {
       { g: "Home Assistant", n: "Tessera (tile)", i: "mdi:card-outline", c: { type: "tile", entity: "" } },
       { g: "Faber", n: "Cancello (con timer)", i: "mdi:gate", c: { type: "custom:faber-cancello", name: "Cancello" } },
       { g: "Faber", n: "Fuori casa (automazione)", i: "mdi:shield-home", c: { type: "custom:faber-fuoricasa", name: "Fuori casa", entity: "" } },
+      { g: "Faber", n: "Simulazione presenza", i: "mdi:home-lightbulb-outline", c: { type: "custom:faber-simulazione", name: "Simulazione presenza", entity: "input_boolean.simulazione_presenza", automazione: "automation.simulazione_presenza_luci_di_casa" } },
       { g: "Faber", n: "Automazioni e sistema", i: "mdi:robot-happy-outline", c: { type: "custom:faber-automazioni", name: "Automazioni", compatta: true, gruppi: [] } },
       { g: "Faber", n: "Rifiuti porta a porta", i: "mdi:recycle", c: { type: "custom:faber-rifiuti", name: "Rifiuti", calendario: { lun: "", mar: "", mer: "", gio: "", ven: "", sab: "", dom: "" } } },
       { g: "Faber", n: "Manuali e libretti", i: "mdi:book-open-page-variant", c: { type: "custom:faber-manuali", name: "Manuali", voci: [] } },
@@ -16890,6 +16892,11 @@ const FH_CAMPI = {
     { k: "pedestrian_button", t: "Pulsante del cancelletto", tipo: "entita", dom: ["button.", "switch.", "lock."] },
     { k: "pedestrian_battery", t: "Batteria del cancelletto", tipo: "entita", dom: ["sensor."] },
   ],
+  "faber-simulazione": [
+    { k: "name", t: "Nome della card", tipo: "testo" },
+    { k: "entity", t: "Interruttore della simulazione", tipo: "entita", dom: ["input_boolean."] },
+    { k: "automazione", t: "Automazione che la esegue (con il piano)", tipo: "entita", dom: ["automation."] },
+  ],
   "faber-fuoricasa": [
     { k: "name", t: "Nome della card", tipo: "testo" },
     { k: "entity", t: "Automazione o allarme da comandare", tipo: "entita",
@@ -18541,6 +18548,650 @@ class FaberPulsantiera extends HTMLElement {
   }
 }
 customElements.define("faber-pulsantiera", FaberPulsantiera);
+
+// ===========================================================================
+// FABER SIMULAZIONE PRESENZA (0.159.0, 07/12/26, Cristian: «metti il tasto in
+// Sicurezza con possibilità di modificare ogni cosa: orari, tempo, dispositivi»).
+// Tessera della famiglia di «Fuori casa»: il tasto accende/spegne
+// input_boolean.simulazione_presenza; il tocco sulla tessera, l'ingranaggio o il
+// dito tenuto sul tasto aprono il pannello dove si cambia TUTTO il piano.
+// Il piano NON sta nel codice: è la variabile «piano» dell'automazione
+// (automation.simulazione_presenza_luci_di_casa), che ogni minuto lo legge.
+// Qui si legge e si riscrive SOLO quella variabile, dentro il tasto Salva,
+// rileggendo prima l'automazione; la versione di prima resta in
+// piano.precedente («Rimetti la versione di prima»).
+// Piano: {spegni:["01:00"], subito:true, luci:[{entity, nome, attiva,
+//   fasce:[{da:"HH:MM"|"tramonto"|"alba", scost, ritardo, min, max | fino,
+//   ritardo_fine, buio, giorni:[1..7]}]}]}
+// ===========================================================================
+const FSI_CSS = `
+  faber-simulazione{display:block}
+  faber-simulazione .ffc-title{white-space:normal;line-height:1.15}
+  .fsi-gear{width:34px;height:34px;border-radius:12px;border:none;cursor:pointer;display:flex;align-items:center;
+    justify-content:center;color:inherit;background:rgba(255,255,255,.08);flex:0 0 auto}
+  .fh-app.chiaro .fsi-gear{background:rgba(15,23,42,.06)}
+  .fsi-gear ha-icon{--mdc-icon-size:18px;opacity:.8}
+  .fsi-top-dx{display:flex;align-items:center;gap:6px}
+  .ffc-card.largo .fsi-top-dx{grid-area:bottone;display:flex;flex-direction:row-reverse;gap:8px}
+  .ffc-card.largo .fsi-top-dx .ffc-pill{display:none}
+  .ffc-card.largo .fsi-btn-wrap{display:none}
+  .fsi-btn-wrap{display:flex}
+  .ffc-card.largo .fsi-btn-largo{display:flex}
+  .fsi-btn-largo{display:none}
+  .fsi-fascia{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:rgba(255,255,255,.045);
+    border:1px solid rgba(255,255,255,.07)}
+  .fhf-scrim.chiaro .fsi-fascia{background:rgba(15,23,42,.035);border-color:rgba(15,23,42,.08)}
+  .fsi-ft{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .fsi-ft b{font-size:12.5px;font-weight:900}
+  .fsi-x{width:30px;height:30px;border-radius:50%;border:none;cursor:pointer;color:inherit;background:rgba(255,255,255,.08);
+    font-size:13px;flex:0 0 auto}
+  .fhf-scrim.chiaro .fsi-x{background:rgba(15,23,42,.07)}
+  .fsi-g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+  .fsi-c{display:flex;flex-direction:column;gap:4px;min-width:0}
+  .fsi-c span{font-size:10px;font-weight:900;letter-spacing:.04em;text-transform:uppercase;opacity:.6;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fsi-c input,.fsi-c select{width:100%;min-width:0;box-sizing:border-box;padding:8px 9px;border-radius:11px;font:inherit;
+    font-size:15px;font-weight:850;color:inherit;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.06);
+    -webkit-appearance:none;appearance:none}
+  .fsi-c select{background-image:linear-gradient(45deg,transparent 50%,currentColor 50%),linear-gradient(135deg,currentColor 50%,transparent 50%);
+    background-position:calc(100% - 15px) 55%,calc(100% - 10px) 55%;background-size:5px 5px;background-repeat:no-repeat;padding-right:24px}
+  .fsi-c select option{color:#12161c}
+  .fhf-scrim.chiaro .fsi-c input,.fhf-scrim.chiaro .fsi-c select{background-color:#fff;border-color:rgba(15,23,42,.18)}
+  .fsi-c.male input{border-color:#ff6b6b}
+  .fsi-riga-sw{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:750}
+  .fsi-giorni{display:flex;gap:5px}
+  .fsi-g{flex:1;min-width:0;height:32px;border-radius:9px;border:1px solid rgba(255,255,255,.14);background:transparent;
+    color:inherit;font:inherit;font-size:12px;font-weight:900;cursor:pointer;opacity:.55}
+  .fhf-scrim.chiaro .fsi-g{border-color:rgba(15,23,42,.16)}
+  .fsi-g.on{background:#ffb020;border-color:#ffb020;color:#1b1400;opacity:1}
+  .fsi-azioni{display:flex;gap:8px;flex-wrap:wrap}
+  .fsi-del{color:#ff6b6b}
+  .fsi-ant{font-size:11px;font-weight:700;opacity:.7;line-height:1.35}
+  .fsi-ora-riga{display:flex;align-items:center;gap:8px}
+  .fsi-ora-riga .fsi-c{flex:1}
+  .fsi-nuova{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.05)}
+  .fhf-scrim.chiaro .fsi-nuova{background:rgba(15,23,42,.04)}
+  .fsi-barra{position:sticky;bottom:calc(-22px - env(safe-area-inset-bottom,0px));margin:0 -16px;
+    padding:10px 16px calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:8px;
+    background:#161c26;border-top:1px solid rgba(255,255,255,.08)}
+  .fhf-scrim.chiaro .fsi-barra{background:#fff;border-top-color:rgba(15,23,42,.08)}
+  .fsi-esito{font-size:12px;font-weight:800;color:#4ade80}
+  .fsi-esito.male{color:#ff8a3d}
+  .fsi-irr{color:#ff8a3d;font-weight:800}
+`;
+
+const FSI_GIORNI = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"];
+const fsiCopia = o => JSON.parse(JSON.stringify(o == null ? null : o));
+const fsiOraOk = s => /^\d{1,2}:\d{2}$/.test(String(s || "")) && +String(s).split(":")[0] < 24 && +String(s).split(":")[1] < 60;
+const fsiHHMM = s => { const [h, m] = String(s).split(":"); return String(+h).padStart(2, "0") + ":" + String(+m).padStart(2, "0"); };
+
+class FaberSimulazione extends HTMLElement {
+  static getConfigElement() { return document.createElement("faber-simulazione-editor"); }
+  setConfig(c) {
+    this._cfg = Object.assign({ name: "Simulazione presenza", entity: "input_boolean.simulazione_presenza",
+      automazione: "automation.simulazione_presenza_luci_di_casa" }, c || {});
+    this._built = false;
+    this._piano = null;
+  }
+  static getStubConfig() {
+    return { type: "custom:faber-simulazione", name: "Simulazione presenza", entity: "input_boolean.simulazione_presenza",
+      automazione: "automation.simulazione_presenza_luci_di_casa" };
+  }
+  getCardSize() { return 2; }
+  connectedCallback() {
+    if (!this._ro && window.ResizeObserver) {
+      this._ro = new ResizeObserver(() => {
+        const c = this.querySelector("[data-card]");
+        if (c) c.classList.toggle("largo", this.clientWidth >= 330);
+      });
+      this._ro.observe(this);
+    }
+  }
+  disconnectedCallback() { if (this._ro) { this._ro.disconnect(); this._ro = null; } }
+
+  set hass(h) {
+    this._hass = h;
+    // Il piano si legge una volta (e si riprova al massimo una volta al minuto
+    // se non riesce): la card riceve lo stato di casa molte volte al secondo.
+    if (!this._piano && !this._leggo && Date.now() - (this._tentato || 0) > 60000) this._leggiPiano();
+    this._update();
+    if (this._fog && this._fog.aperto()) this._aggTesta();
+  }
+
+  _autoId() {
+    const st = this._hass && this._hass.states[this._cfg.automazione];
+    return st && st.attributes && st.attributes.id;
+  }
+
+  async _leggiPiano() {
+    this._leggo = true;
+    this._tentato = Date.now();
+    try {
+      const id = this._autoId();
+      if (!id) return null;
+      const cfg = await this._hass.callApi("GET", "config/automation/config/" + encodeURIComponent(id));
+      this._piano = (cfg && cfg.variables && cfg.variables.piano) || null;
+      this._errLett = this._piano ? "" : "Nell'automazione non c'è il piano.";
+      this._firma = null;
+      this._update();
+      return cfg;
+    } catch (e) {
+      this._errLett = "Non riesco a leggere il piano: " + (e.message || e);
+      return null;
+    } finally {
+      this._leggo = false;
+    }
+  }
+
+  // L'ora del tramonto o dell'alba per un giorno (d = mezzanotte di quel giorno).
+  _sole(tipo, d) {
+    const s = this._hass.states["sun.sun"];
+    const iso = s && s.attributes && s.attributes[tipo === "alba" ? "next_rising" : "next_setting"];
+    if (!iso) return null;
+    const x = new Date(iso);
+    const r = new Date(d); r.setHours(x.getHours(), x.getMinutes(), 0, 0);
+    return r;
+  }
+  _inizio(f, d) {
+    const da = String(f.da || "");
+    let t;
+    if (da === "tramonto" || da === "alba") {
+      t = this._sole(da, d);
+      if (!t) return null;
+      t = new Date(t.getTime() + (parseInt(f.scost, 10) || 0) * 60000);
+    } else if (fsiOraOk(da)) {
+      const [h, m] = da.split(":").map(Number);
+      t = new Date(d); t.setHours(h, m, 0, 0);
+    } else return null;
+    return t;
+  }
+  _oraTesto(t) { return t ? t.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : "?"; }
+
+  // Le prossime accensioni (oggi e domani), in ordine.
+  _prossime(piano) {
+    const out = [];
+    const ora = new Date();
+    for (let g = 0; g < 2; g++) {
+      const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + g);
+      const gs = d.getDay() || 7;
+      ((piano && piano.luci) || []).forEach(l => {
+        if (l.attiva === false || !l.entity) return;
+        (l.fasce || []).forEach(f => {
+          if (Array.isArray(f.giorni) && f.giorni.length && !f.giorni.includes(gs)) return;
+          const t = this._inizio(f, d);
+          if (t && t > ora) out.push({ nome: l.nome || l.entity, t, buio: !!f.buio });
+        });
+      });
+    }
+    return out.sort((a, b) => a.t - b.t);
+  }
+
+  _accese(piano) {
+    const h = this._hass;
+    return ((piano && piano.luci) || []).filter(l => l.entity && h.states[l.entity] && h.states[l.entity].state === "on")
+      .map(l => l.nome || l.entity);
+  }
+
+  _situazione() {
+    const h = this._hass;
+    const st = h.states[this._cfg.entity];
+    const p = this._piano;
+    const n = p ? (p.luci || []).filter(l => l.attiva !== false).length : 0;
+    if (!st) return { tono: "grigio", pill: "?", icona: "mdi:home-alert-outline", stato: "Interruttore non trovato",
+      sub: this._cfg.entity, on: false };
+    const on = st.state === "on";
+    const pr = p ? this._prossime(p)[0] : null;
+    const prTesto = pr ? pr.nome + " verso le " + this._oraTesto(pr.t) + (pr.t.getDate() !== new Date().getDate() ? " (domani)" : "") : "";
+    if (!on) return { on, tono: "grigio", pill: "SPENTA", icona: "mdi:home-lightbulb-outline", stato: "Spenta",
+      sub: (p ? n + (n === 1 ? " luce pronta" : " luci pronte") + " · " : "") + "accendila per feste e vacanze" };
+    const acc = p ? this._accese(p) : [];
+    return { on, tono: "ambra", pill: "ATTIVA", icona: "mdi:home-lightbulb", stato: "Accesa",
+      sub: acc.length ? "Accese adesso: " + acc.join(", ") : (prTesto ? "Prossima: " + prTesto : (this._errLett || "")) };
+  }
+
+  _update() {
+    const h = this._hass;
+    if (!h) return;
+    const s = this._situazione();
+    if (!this._built) {
+      this._built = true;
+      this.innerHTML = `<style>${FFC_CSS}${FSI_CSS}</style>
+        <div class="ffc-card" data-card>
+          <div class="ffc-top">
+            <div class="ffc-icon"><ha-icon data-icona></ha-icon></div>
+            <div class="fsi-top-dx">
+              <span class="ffc-pill" data-pill></span>
+              <button type="button" class="fsi-gear" data-gear aria-label="Impostazioni"><ha-icon icon="mdi:cog-outline"></ha-icon></button>
+              <button type="button" class="ffc-btn fsi-btn-largo" data-btn2><ha-icon data-btnicona2></ha-icon><span data-btntesto2></span></button>
+            </div>
+          </div>
+          <div class="ffc-testo">
+            <div class="ffc-title">${fhEsc(this._cfg.name)}</div>
+            <div class="ffc-stato" data-stato></div>
+            <div class="ffc-sub" data-sub></div>
+          </div>
+          <div class="fsi-btn-wrap"><button type="button" class="ffc-btn" data-btn><ha-icon data-btnicona></ha-icon><span data-btntesto></span></button></div>
+        </div>`;
+      const card = this.querySelector("[data-card]");
+      card.classList.toggle("largo", this.clientWidth >= 330);
+      card.addEventListener("click", e => {
+        if (e.target.closest("[data-btn],[data-btn2]")) return;
+        fhVibra(8);
+        this._apri();
+      });
+      this.querySelectorAll("[data-btn],[data-btn2]").forEach(b => {
+        // Dito tenuto sul tasto = impostazioni; tocco breve = accendi/spegni.
+        let timer = null;
+        const via = () => { if (timer) { clearTimeout(timer); timer = null; } };
+        b.addEventListener("pointerdown", () => { via(); this._lungo = false;
+          timer = setTimeout(() => { timer = null; this._lungo = true; fhVibra(15); this._apri(); }, 600); });
+        ["pointerup", "pointerleave", "pointercancel"].forEach(ev => b.addEventListener(ev, via));
+        b.addEventListener("click", e => {
+          e.stopPropagation();
+          if (this._lungo) { this._lungo = false; return; }
+          this._premi();
+        });
+        b.addEventListener("contextmenu", e => e.preventDefault());
+      });
+    }
+    const firma = JSON.stringify(s);
+    if (this._firma === firma) return;
+    this._firma = firma;
+    const q = sel => this.querySelector(sel);
+    const card = q("[data-card]");
+    card.dataset.tono = s.tono;
+    q("[data-pill]").textContent = s.pill;
+    q("[data-stato]").textContent = s.stato;
+    q("[data-sub]").textContent = s.sub;
+    q("[data-icona]").setAttribute("icon", s.icona);
+    const testo = s.on ? "Spegni" : "Accendi";
+    const icona = s.on ? "mdi:lightbulb-off-outline" : "mdi:lightbulb-on-outline";
+    [["[data-btn]", "[data-btntesto]", "[data-btnicona]"], ["[data-btn2]", "[data-btntesto2]", "[data-btnicona2]"]].forEach(([b, t, i]) => {
+      q(b).className = "ffc-btn " + (b === "[data-btn2]" ? "fsi-btn-largo " : "") + (s.on ? "spegni" : "accendi");
+      q(b).disabled = !h.states[this._cfg.entity];
+      q(t).textContent = testo;
+      q(i).setAttribute("icon", icona);
+    });
+  }
+
+  // Il servizio si decide al momento del tocco, dallo stato vero.
+  _premi() {
+    const h = this._hass;
+    const st = h && h.states[this._cfg.entity];
+    if (!st) return;
+    fhVibra(12);
+    h.callService("input_boolean", st.state === "on" ? "turn_off" : "turn_on", { entity_id: this._cfg.entity });
+  }
+
+  // ------------------------------------------------------------------ pannello
+  async _apri() {
+    const chiaro = !!this.closest(".fh-app.chiaro");
+    this._fog = fhFoglio(this._cfg.name, chiaro);
+    this._fog.corpo.innerHTML = `<div class="fhf-nota">Leggo il piano…</div>`;
+    const cfg = await this._leggiPiano();
+    if (!this._fog.aperto()) return;
+    if (!cfg || !this._piano) {
+      this._fog.corpo.innerHTML = `<div class="fhf-nota">${fhEsc(this._errLett || "Piano non trovato.")}</div>`;
+      return;
+    }
+    const b = fsiCopia(this._piano);
+    delete b.precedente;
+    this._bozza = b;
+    this._base = JSON.stringify(b);
+    this._aperte = new Set();
+    this._esito = null;
+    this._legaEventi(this._fog.corpo);
+    this._disegna();
+  }
+
+  _mosso() { return JSON.stringify(this._bozza) !== this._base; }
+
+  _nomeDi(e) { const s = this._hass.states[e]; return (s && s.attributes.friendly_name) || e; }
+
+  _riassunto(l) {
+    const fs = l.fasce || [];
+    if (!fs.length) return "nessuna accensione";
+    const pezzo = f => (f.da === "tramonto" ? "tramonto" : f.da === "alba" ? "alba" : f.da) + (f.fino ? "→" + f.fino : "");
+    return fs.length + (fs.length === 1 ? " volta · " : " volte · ") + fs.slice(0, 3).map(pezzo).join(", ") + (fs.length > 3 ? "…" : "");
+  }
+
+  _anteprima(f) {
+    const d = new Date(); d.setHours(0, 0, 0, 0);
+    const t = this._inizio(f, d);
+    if (!t) return "Orario da sistemare.";
+    const r = parseInt(f.ritardo, 10) || 0;
+    let s = "Oggi si accende verso le " + this._oraTesto(t) + (r ? " (più 0-" + r + " min a caso)" : "");
+    if (f.fino) s += ", si spegne verso le " + f.fino + ((parseInt(f.ritardo_fine, 10) || 0) ? " (più 0-" + f.ritardo_fine + " min)" : "");
+    else s += ", resta accesa " + (f.min || 0) + "-" + (f.max || 0) + " min";
+    if (f.buio) s += "; solo se è già buio";
+    return s + ".";
+  }
+
+  _fasciaHTML(f, i, j) {
+    const k = i + "." + j;
+    const tipo = f.da === "tramonto" || f.da === "alba" ? f.da : "ora";
+    const modo = f.fino ? "ora" : "durata";
+    const gg = Array.isArray(f.giorni) && f.giorni.length ? f.giorni : [1, 2, 3, 4, 5, 6, 7];
+    const sel = (v, a) => v === a ? " selected" : "";
+    const num = (key, val, min, max, step) => `<input type="number" inputmode="numeric" data-f="${k}" data-k="${key}" value="${fhEsc(val)}" min="${min}" max="${max}" step="${step}">`;
+    return `<div class="fsi-fascia">
+      <div class="fsi-ft"><b>Accensione ${j + 1}</b>
+        <button type="button" class="fsi-x" data-delf="${k}" aria-label="Togli questa accensione">✕</button></div>
+      <div class="fsi-g2">
+        <label class="fsi-c"><span>Si accende</span><select data-f="${k}" data-k="tipo">
+          <option value="ora"${sel(tipo, "ora")}>a un'ora</option><option value="tramonto"${sel(tipo, "tramonto")}>al tramonto</option>
+          <option value="alba"${sel(tipo, "alba")}>all'alba</option></select></label>
+        ${tipo === "ora"
+          ? `<label class="fsi-c"><span>Alle</span><input type="time" data-f="${k}" data-k="da" value="${fhEsc(f.da)}"></label>`
+          : `<label class="fsi-c"><span>Minuti dopo (− prima)</span>${num("scost", f.scost || 0, -180, 180, 5)}</label>`}
+        <label class="fsi-c"><span>Ritardo a caso (min)</span>${num("ritardo", f.ritardo || 0, 0, 120, 1)}</label>
+        <label class="fsi-c"><span>Si spegne</span><select data-f="${k}" data-k="modo">
+          <option value="durata"${sel(modo, "durata")}>dopo un po'</option><option value="ora"${sel(modo, "ora")}>a un'ora</option></select></label>
+        ${modo === "durata"
+          ? `<label class="fsi-c"><span>Accesa da (min)</span>${num("min", f.min || 1, 1, 600, 1)}</label>
+             <label class="fsi-c"><span>a (min)</span>${num("max", f.max || 1, 1, 600, 1)}</label>`
+          : `<label class="fsi-c"><span>Spegne alle</span><input type="time" data-f="${k}" data-k="fino" value="${fhEsc(f.fino)}"></label>
+             <label class="fsi-c"><span>Ritardo a caso (min)</span>${num("ritardo_fine", f.ritardo_fine || 0, 0, 180, 1)}</label>`}
+      </div>
+      <div class="fsi-riga-sw"><span>Solo se è buio</span>
+        <button type="button" class="fhf-sw${f.buio ? " on" : ""}" data-buio="${k}" aria-label="Solo se è buio"></button></div>
+      <div class="fsi-giorni">${["L", "M", "M", "G", "V", "S", "D"].map((g, n) =>
+        `<button type="button" class="fsi-g${gg.includes(n + 1) ? " on" : ""}" data-gg="${k}.${n + 1}" aria-label="${FSI_GIORNI[n]}">${g}</button>`).join("")}</div>
+      <div class="fsi-ant" data-ant="${k}">${fhEsc(this._anteprima(f))}</div>
+    </div>`;
+  }
+
+  _candidati() {
+    const h = this._hass;
+    const gia = new Set((this._bozza.luci || []).map(l => l.entity));
+    const tutte = !!this._tutte;
+    return Object.keys(h.states).filter(e => {
+      if (gia.has(e)) return false;
+      if (!/^(light|switch)\./.test(e)) return false;
+      if (/browser_mod|_screen$|dndmode|telecamera|_infrared|_flicker|remote_access|overtemp|blocco_bambini|_usb_/i.test(e)) return false;
+      if (tutte) return true;
+      const n = (this._nomeDi(e) + " " + e).toLowerCase();
+      return e.startsWith("light.") || /luc|led|lamp|abat|plafon|faro|sonoff/.test(n);
+    }).sort((a, b) => this._nomeDi(a).localeCompare(this._nomeDi(b), "it")).slice(0, 300);
+  }
+
+  _statoLuce(e) {
+    const s = this._hass.states[e];
+    if (!s) return `<span class="fsi-irr">non esiste in Home Assistant</span>`;
+    if (["unavailable", "unknown"].includes(s.state)) return `<span class="fsi-irr">Home Assistant non la raggiunge: viene saltata</span>`;
+    return s.state === "on" ? "accesa adesso" : "spenta adesso";
+  }
+
+  _disegna() {
+    const c = this._fog.corpo;
+    const b = this._bozza;
+    const st = this._hass.states[this._cfg.entity];
+    const on = st && st.state === "on";
+    const luci = b.luci || [];
+    const prec = this._piano && this._piano.precedente;
+    c.innerHTML = `<style>${FSI_CSS}</style>
+      <div class="fhf-sez"><h4>Adesso</h4>
+        <div class="fhf-riga" style="--r-c:${on ? "#ffb020" : "#93a1b0"}" data-testa>
+          <div class="fhf-rig-ic"><ha-icon icon="${on ? "mdi:home-lightbulb" : "mdi:home-lightbulb-outline"}"></ha-icon></div>
+          <div class="fhf-rig-t"><b>Simulazione presenza</b><small data-stato></small></div>
+          <button type="button" class="fhf-sw${on ? " on" : ""}" data-acc aria-label="Accendi o spegni"></button></div>
+        <div class="fhf-nota">Accende e spegne le luci qui sotto come se in casa ci fosse qualcuno: ogni sera con ritardi diversi.
+          Va avanti da sola finché non la spegni. Spegnendola le luci restano come sono.</div>
+      </div>
+      <div class="fhf-sez"><h4>Luci (${luci.length})</h4>
+        ${luci.map((l, i) => {
+          const ap = this._aperte.has(i);
+          return `<div class="fhf-riga fhr-gio${ap ? " aperto" : ""}${l.attiva === false ? " spento" : ""}" style="--r-c:#ffb020">
+            <div class="fhr-gio-t" data-apri="${i}">
+              <div class="fhf-rig-ic"><ha-icon icon="mdi:lightbulb-outline"></ha-icon></div>
+              <b>${fhEsc(l.nome || this._nomeDi(l.entity))} <span>· ${fhEsc(this._riassunto(l))}</span></b>
+              <button type="button" class="fhf-sw${l.attiva === false ? "" : " on"}" data-lsw="${i}" aria-label="Usa questa luce"></button>
+              <ha-icon class="fhr-gio-fr" icon="mdi:chevron-down"></ha-icon>
+            </div>
+            ${ap ? `<div class="fhr-gio-p">
+              <label class="fsi-c"><span>Nome</span><input type="text" data-l="${i}" data-k="nome" value="${fhEsc(l.nome || "")}"></label>
+              <div class="fhf-nota">${fhEsc(this._nomeDi(l.entity))} · ${fhEsc(l.entity)} · ${this._statoLuce(l.entity)}</div>
+              ${(l.fasce || []).map((f, j) => this._fasciaHTML(f, i, j)).join("")}
+              <div class="fsi-azioni">
+                <button type="button" class="fhf-tasto" data-addf="${i}">+ Un'altra accensione</button>
+                <button type="button" class="fhf-tasto fsi-del" data-dell="${i}">Togli questa luce</button>
+              </div>
+            </div>` : ""}
+          </div>`;
+        }).join("")}
+        <div class="fsi-nuova">
+          <label class="fsi-c"><span>Aggiungi una luce</span><select data-nuova>
+            <option value="">Scegli…</option>
+            ${this._candidati().map(e => `<option value="${fhEsc(e)}">${fhEsc(this._nomeDi(e))}</option>`).join("")}
+          </select></label>
+          <div class="fsi-riga-sw"><span>Mostra anche le altre prese</span>
+            <button type="button" class="fhf-sw${this._tutte ? " on" : ""}" data-tutte aria-label="Mostra anche le altre prese"></button></div>
+          <button type="button" class="fhf-tasto" data-addl>+ Aggiungi</button>
+        </div>
+      </div>
+      <div class="fhf-sez"><h4>Spegnimento di sicurezza</h4>
+        <div class="fhf-nota">A questi orari spegne comunque tutte le luci della simulazione (serve anche se Home Assistant si riavvia a metà).</div>
+        ${(b.spegni || []).map((o, n) => `<div class="fsi-ora-riga">
+          <label class="fsi-c"><span>Alle</span><input type="time" data-sp="${n}" value="${fhEsc(o)}"></label>
+          <button type="button" class="fsi-x" data-delsp="${n}" aria-label="Togli questo orario">✕</button></div>`).join("")}
+        <button type="button" class="fhf-tasto" data-addsp>+ Un altro orario</button>
+      </div>
+      <div class="fhf-sez"><h4>Opzioni</h4>
+        <div class="fhf-riga"><div class="fhf-rig-t"><b>Appena la accendi</b>
+          <small>accende subito (entro 5 minuti) le luci che a quell'ora sarebbero già accese, se è buio o se non serve il buio</small></div>
+          <button type="button" class="fhf-sw${b.subito ? " on" : ""}" data-subito aria-label="Appena la accendi"></button></div>
+      </div>
+      <div class="fsi-barra">
+        <div class="fsi-esito${this._esito && this._esito.male ? " male" : ""}" data-esito>${this._esito ? fhEsc(this._esito.testo) : ""}</div>
+        <button type="button" class="fho-salva" data-salva></button>
+        <div class="fsi-azioni">
+          <button type="button" class="fhf-tasto" data-annulla>Annulla le modifiche</button>
+          ${prec ? `<button type="button" class="fhf-tasto" data-prima>Rimetti la versione di prima</button>` : ""}
+        </div>
+      </div>`;
+    this._aggTesta();
+    this._aggSalva();
+  }
+
+  _aggTesta() {
+    const c = this._fog && this._fog.corpo;
+    if (!c) return;
+    const st = this._hass.states[this._cfg.entity];
+    const on = st && st.state === "on";
+    const sw = c.querySelector("[data-acc]");
+    if (sw) sw.classList.toggle("on", !!on);
+    const t = c.querySelector("[data-stato]");
+    if (t) {
+      const s = this._situazione();
+      const pr = this._piano ? this._prossime(this._piano)[0] : null;
+      const testo = (on ? "Accesa" : "Spenta") + (on ? (s.sub ? " · " + s.sub : "") :
+        (pr ? " · se la accendi, la prima è " + pr.nome + " verso le " + this._oraTesto(pr.t) : ""));
+      if (t.textContent !== testo) t.textContent = testo;
+    }
+  }
+
+  _aggSalva() {
+    const c = this._fog && this._fog.corpo;
+    if (!c) return;
+    const m = this._mosso();
+    const s = c.querySelector("[data-salva]");
+    if (s && !this._salvo) { s.disabled = !m; s.textContent = m ? "Salva" : "Nessuna modifica"; }
+    const a = c.querySelector("[data-annulla]");
+    if (a) a.style.display = m ? "" : "none";
+  }
+
+  _fascia(k) { const [i, j] = k.split(".").map(Number); return this._bozza.luci[i].fasce[j]; }
+
+  _legaEventi(c) {
+    c.addEventListener("click", e => {
+      const t = e.target.closest("button,[data-apri]");
+      if (!t || !c.contains(t)) return;
+      const d = t.dataset;
+      const b = this._bozza;
+      if (d.acc !== undefined) { e.stopPropagation(); this._premi(); return; }
+      if (d.lsw !== undefined) {
+        e.stopPropagation();
+        const l = b.luci[+d.lsw]; l.attiva = l.attiva === false; fhVibra(8); this._disegna(); return;
+      }
+      if (d.apri !== undefined) {
+        const i = +d.apri;
+        this._aperte.has(i) ? this._aperte.delete(i) : this._aperte.add(i);
+        fhVibra(6); this._disegna(); return;
+      }
+      if (d.buio !== undefined) { const f = this._fascia(d.buio); f.buio = !f.buio; this._disegna(); return; }
+      if (d.gg !== undefined) {
+        const [i, j, g] = d.gg.split(".").map(Number);
+        const f = b.luci[i].fasce[j];
+        let gg = Array.isArray(f.giorni) && f.giorni.length ? f.giorni.slice() : [1, 2, 3, 4, 5, 6, 7];
+        gg = gg.includes(g) ? gg.filter(x => x !== g) : gg.concat(g).sort();
+        if (!gg.length) { this._esito = { male: true, testo: "Serve almeno un giorno: per non usarla, toglila o spegni la luce." }; this._disegna(); return; }
+        f.giorni = gg; this._disegna(); return;
+      }
+      if (d.delf !== undefined) {
+        const [i, j] = d.delf.split(".").map(Number);
+        b.luci[i].fasce.splice(j, 1); this._disegna(); return;
+      }
+      if (d.addf !== undefined) {
+        const l = b.luci[+d.addf];
+        l.fasce = l.fasce || [];
+        l.fasce.push({ da: "20:00", scost: 0, ritardo: 20, min: 5, max: 15, buio: false, giorni: [1, 2, 3, 4, 5, 6, 7] });
+        this._disegna(); return;
+      }
+      if (d.dell !== undefined) {
+        const i = +d.dell;
+        const l = b.luci[i];
+        const fai = () => { b.luci.splice(i, 1); this._aperte = new Set(); this._disegna(); };
+        if (window.fhConfirmAction) window.fhConfirmAction({ title: "Togliere " + (l.nome || l.entity) + "?",
+          message: "Non farà più parte della simulazione (finché non premi Salva non cambia niente).", icon: "mdi:lightbulb-off-outline",
+          confirmText: "Togli", cancelText: "Annulla", chiaro: !!this.closest(".fh-app.chiaro"), onConfirm: fai });
+        else fai();
+        return;
+      }
+      if (d.tutte !== undefined) { this._tutte = !this._tutte; this._disegna(); return; }
+      if (d.addl !== undefined) {
+        const s = c.querySelector("[data-nuova]");
+        const ent = s && s.value;
+        if (!ent) { this._esito = { male: true, testo: "Scegli prima la luce dall'elenco." }; this._disegna(); return; }
+        b.luci = b.luci || [];
+        b.luci.push({ entity: ent, nome: this._nomeDi(ent), attiva: true,
+          fasce: [{ da: "tramonto", scost: 30, ritardo: 20, min: 20, max: 40, buio: true, giorni: [1, 2, 3, 4, 5, 6, 7] }] });
+        this._aperte = new Set([b.luci.length - 1]);
+        this._esito = null; this._disegna(); return;
+      }
+      if (d.delsp !== undefined) { b.spegni.splice(+d.delsp, 1); this._disegna(); return; }
+      if (d.addsp !== undefined) { b.spegni = b.spegni || []; b.spegni.push("02:00"); this._disegna(); return; }
+      if (d.subito !== undefined) { b.subito = !b.subito; this._disegna(); return; }
+      if (d.annulla !== undefined) { this._bozza = JSON.parse(this._base); this._esito = null; this._disegna(); return; }
+      if (d.prima !== undefined) {
+        const p = fsiCopia(this._piano.precedente); delete p.precedente;
+        this._bozza = p; this._aperte = new Set();
+        this._esito = { male: false, testo: "Ecco la versione di prima: premi Salva per rimetterla." }; this._disegna(); return;
+      }
+      if (d.salva !== undefined) { this._salva(); return; }
+    });
+    // «change», non «input»: si aggiorna la bozza a valore finito, senza
+    // ridisegnare (la tastiera del telefono non si chiude a ogni lettera).
+    c.addEventListener("change", e => {
+      const t = e.target;
+      const d = t.dataset;
+      const b = this._bozza;
+      if (d.l !== undefined && d.k === "nome") { b.luci[+d.l].nome = t.value.trim(); this._aggSalva(); return; }
+      if (d.sp !== undefined) {
+        if (!fsiOraOk(t.value)) { t.closest(".fsi-c").classList.add("male"); return; }
+        t.closest(".fsi-c").classList.remove("male");
+        b.spegni[+d.sp] = fsiHHMM(t.value); this._aggSalva(); return;
+      }
+      if (d.f === undefined) return;
+      const f = this._fascia(d.f);
+      const k = d.k;
+      if (k === "tipo") {
+        if (t.value === "ora") { f.da = fsiOraOk(f.da) ? f.da : "18:00"; f.scost = 0; }
+        else { f.da = t.value; f.scost = f.scost || 0; }
+        this._disegna(); return;
+      }
+      if (k === "modo") {
+        if (t.value === "ora") { delete f.min; delete f.max; f.fino = f.fino || "23:00"; f.ritardo_fine = f.ritardo_fine || 15; }
+        else { delete f.fino; delete f.ritardo_fine; f.min = f.min || 5; f.max = f.max || 15; }
+        this._disegna(); return;
+      }
+      const lab = t.closest(".fsi-c");
+      if (k === "da" || k === "fino") {
+        if (!fsiOraOk(t.value)) { lab.classList.add("male"); return; }
+        f[k] = fsiHHMM(t.value);
+      } else {
+        const n = parseInt(t.value, 10);
+        const lim = { scost: [-180, 180], ritardo: [0, 120], min: [1, 600], max: [1, 600], ritardo_fine: [0, 180] }[k];
+        if (!lim || !isFinite(n) || n < lim[0] || n > lim[1]) { lab.classList.add("male"); return; }
+        f[k] = n;
+      }
+      lab.classList.remove("male");
+      const a = this._fog.corpo.querySelector(`[data-ant="${d.f}"]`);
+      if (a) a.textContent = this._anteprima(f);
+      this._aggSalva();
+    });
+  }
+
+  _controlla(p) {
+    const h = this._hass;
+    for (const l of p.luci || []) {
+      if (!l.entity || !h.states[l.entity]) return "La luce " + (l.nome || l.entity) + " non esiste in Home Assistant.";
+      for (const f of l.fasce || []) {
+        const nome = l.nome || l.entity;
+        if (!(f.da === "tramonto" || f.da === "alba" || fsiOraOk(f.da))) return nome + ": l'ora di accensione non va bene.";
+        if (f.fino !== undefined && f.fino !== "" && !fsiOraOk(f.fino)) return nome + ": l'ora di spegnimento non va bene.";
+        if (!f.fino) {
+          if (!(f.min >= 1) || !(f.max >= 1)) return nome + ": quanto resta accesa va da 1 minuto in su.";
+          if (f.min > f.max) { const x = f.min; f.min = f.max; f.max = x; }
+        }
+      }
+    }
+    for (const o of p.spegni || []) if (!fsiOraOk(o)) return "Un orario di spegnimento di sicurezza non va bene.";
+    return "";
+  }
+
+  // L'UNICO punto che scrive: rilegge l'automazione e cambia solo «piano».
+  async _salva() {
+    const c = this._fog.corpo;
+    const btn = c.querySelector("[data-salva]");
+    const nuovo = fsiCopia(this._bozza);
+    const err = this._controlla(nuovo);
+    if (err) { this._esito = { male: true, testo: err }; c.querySelector("[data-esito]").className = "fsi-esito male";
+      c.querySelector("[data-esito]").textContent = err; return; }
+    this._salvo = true;
+    btn.disabled = true; btn.textContent = "Salvo…";
+    const id = this._autoId();
+    let esito;
+    try {
+      if (!id) throw new Error("automazione non trovata");
+      const cfg = await this._hass.callApi("GET", "config/automation/config/" + encodeURIComponent(id));
+      if (!cfg || !cfg.variables || !cfg.variables.piano) throw new Error("nell'automazione non c'è il piano");
+      const vecchio = fsiCopia(cfg.variables.piano);
+      delete vecchio.precedente;
+      nuovo.precedente = vecchio;
+      cfg.variables.piano = nuovo;
+      await this._hass.callApi("POST", "config/automation/config/" + encodeURIComponent(id), cfg);
+      const riletto = await this._leggiPiano();
+      const ok = riletto && JSON.stringify(riletto.variables.piano.luci) === JSON.stringify(nuovo.luci);
+      esito = ok ? { male: false, testo: "Salvato ✓ alle " + this._oraTesto(new Date()) + ": la simulazione usa già i valori nuovi." }
+        : { male: true, testo: "Salvato, ma rileggendo non torna: riapri il pannello e controlla." };
+    } catch (e) {
+      esito = { male: true, testo: "Non sono riuscito a salvare: " + (e.message || e) };
+    } finally {
+      this._salvo = false;
+    }
+    if (!esito.male) {
+      const b = fsiCopia(this._piano); delete b.precedente;
+      this._bozza = b; this._base = JSON.stringify(b);
+    }
+    this._esito = esito;
+    if (this._fog && this._fog.aperto()) this._disegna();
+  }
+}
+customElements.define("faber-simulazione", FaberSimulazione);
+if (!(window.customCards || []).some(x => x.type === "faber-simulazione")) (window.customCards = window.customCards || []).push({
+  type: "faber-simulazione", name: "Faber Simulazione presenza",
+  description: "Accende e spegne le luci come se in casa ci fosse qualcuno; orari e luci si cambiano dal pannello.",
+  preview: true, documentationURL: "https://github.com/cristianwebonline/ha-faber-home" });
 
 // ===========================================================================
 // FABER SPESA (CARD VERTICALE CON POPUP MINI-APP)
