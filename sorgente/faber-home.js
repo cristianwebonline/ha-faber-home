@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.168.1";
+const FH_VERSION = "0.169.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -7437,6 +7437,14 @@ const FH_CSS = `
   .fh-app.vetro.chiaro .fk-rb:not(.sel){background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.16)!important}
   .fh-app.vetro.chiaro .fk-pelper>div{background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.12)!important}
   .fh-app.vetro.chiaro .fk-pelbar{background:rgba(15,23,42,.1)!important}
+  .fh-app.vetro.chiaro .fks-pm,.fh-app.vetro.chiaro .fks-tb:not(.on),.fh-app.vetro.chiaro .fks-fl:not(.sel),.fh-app.vetro.chiaro .fks-vb:not(.sel),
+  .fh-app.vetro.chiaro .fks-vauto:not(.sel),.fh-app.vetro.chiaro .fks-pannello,.fh-app.vetro.chiaro .fks-pel,.fh-app.vetro.chiaro .fks-mezzo{
+    background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.14)!important}
+  .fh-app.vetro.chiaro .fks-dial.on .fks-mezzo{background:radial-gradient(circle at 50% 70%,rgba(255,138,76,.2),rgba(255,138,76,.03) 70%)!important}
+  .fh-app.vetro.chiaro .fks-seg:not(.on){stroke:rgba(15,23,42,.12)!important}
+  .fh-app.vetro.chiaro .fks-fl.on,.fh-app.vetro.chiaro .fks-stato.on,.fh-app.vetro.chiaro .fks-tb.on{color:#c2410c!important}
+  .fh-app.vetro.chiaro .fks-auto{color:#c2410c!important;border-color:#c2410c!important}
+  .fh-app.vetro.chiaro .fks-vb.on,.fh-app.vetro.chiaro .fks-vauto.sel{color:#0369a1!important}
   .fh-app.vetro.chiaro .fk-rb.sel{color:var(--fk-g)!important}
   .fh-app.vetro.chiaro .fk-regstato.on b,
   .fh-app.vetro.chiaro .fk-regora{color:var(--fk-g)!important}
@@ -12750,7 +12758,8 @@ class FaberClima extends HTMLElement {
     const scorri = {};
     this._body.querySelectorAll(".fk-rscroll").forEach(r => { scorri[r.dataset.riga] = r.scrollLeft; });
 
-    this._body.innerHTML = `
+    this._body.innerHTML = this._cfg.regola ? this._stufaHTML({ nome, m, timerAcceso, presaSt, presaOn, acceso, senzaCorrente,
+      nonRisponde, ora, obiettivo, watt, puoTemp, vociDett }) : `
       <div class="fk-top">
         <div class="fk-titolo">
           <div class="fk-nome">${fhEsc(nome)}</div>
@@ -13521,6 +13530,173 @@ class FaberClima extends HTMLElement {
   // (modo, potenza, ventola) e HA lo rifa col Broadlink. Le scelte stanno in tre
   // aiutanti; l'automazione di HA manda il codice 2 s dopo l'ultimo tocco e solo
   // a stufa accesa. config: regola: {modo, potenza, ventola, acceso}
+  // =========================================== STUFA COME UN TELECOMANDO
+  // Cristian 08/12/26: «adesso è un'accozzaglia di numeri, non sembra un
+  // telecomando». Solo per le faber-clima con "regola" (stufa pellet sala).
+  // Stessi data-* della card normale e di _regolaHTML: i tocchi li collega
+  // lo stesso codice (_render e _regolaTocchi), qui cambia solo il disegno.
+  _stufaHTML(x) {
+    const r = this._cfg.regola, h = this._hass;
+    const s = id => (id && h.states[id]) || null;
+    const ap = this._stApri || (this._stApri = {});
+    const pot = s(r.potenza), ven = s(r.ventola), mod = s(r.modo), acc = s(r.acceso);
+    const pv = pot && isFinite(Number(pot.state)) ? Math.round(Number(pot.state)) : null;
+    const vv = ven ? ven.state : null, mv = mod ? mod.state : null;
+    const accesa = acc ? acc.state === "on" : x.acceso;
+    const auto = mv === "Auto", eco = mv === "Eco";
+    const f1 = v => (Math.round(Number(v) * 10) / 10).toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const hm = t => { const d = t ? new Date(t) : null; return d && !isNaN(d) ? d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : ""; };
+    const voluta = x.obiettivo, sala = x.ora;
+    const manca = voluta != null && sala != null ? Number(voluta) - Number(sala) : null;
+
+    // Riga di stato, una sola e corta.
+    let stato;
+    if (x.senzaCorrente) stato = "Senza corrente";
+    else if (x.nonRisponde) stato = "Non risponde";
+    else if (!x.acceso) stato = "Spenta";
+    else if (!accesa) stato = (mv ? mv + " · " : "") + (manca != null && manca <= 0 ? "temperatura raggiunta, in attesa" : "in attesa");
+    else stato = (mv ? mv + " · " : "") + (manca != null && manca > 0 ? `scalda, mancano ${f1(manca)}°` : "scalda");
+
+    // Anello: 5 spicchi della fiamma su 270 gradi.
+    const R = 86, C = 100, gap = 7, tot = 270, seg = (tot - gap * 4) / 5;
+    const arco = (a0, a1) => {
+      const p = a => { const t = (a - 90) * Math.PI / 180; return [C + R * Math.cos(t), C + R * Math.sin(t)]; };
+      const [x0, y0] = p(a0), [x1, y1] = p(a1);
+      return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+    };
+    const FUOCO = ["#ffc24a", "#ffa63d", "#ff8a33", "#ff6a2a", "#f04a24"];
+    const spicchi = [0, 1, 2, 3, 4].map(i => {
+      const a0 = 225 + i * (seg + gap);
+      const on = accesa && pv != null && i < pv;
+      return `<path d="${arco(a0, a0 + seg)}" class="fks-seg${on ? " on" : ""}" style="${on ? `stroke:${FUOCO[i]}` : ""}"/>`;
+    }).join("");
+
+    // Fiamme che crescono (potenza) e tacche che crescono (ventola).
+    const FIAMMA = "M12 2c.8 3.2-.6 5-2.4 6.8C7.8 10.6 6 12.6 6 15.6a6 6 0 0 0 12 0c0-2.8-1.6-4.6-2.8-5.8.1 1.6-.6 2.9-1.8 3.4.7-3.6-.2-7.6-1.4-11.2z";
+    const fiamme = [1, 2, 3, 4, 5].map(n => {
+      const on = pv != null && n <= pv, sel = n === pv, px = 16 + n * 4;
+      return `<button type="button" class="fks-fl${on ? " on" : ""}${sel ? " sel" : ""}${auto && sel ? " auto" : ""}" data-rpot="${n}" aria-label="Potenza ${n}">
+        <svg viewBox="0 0 24 24" style="width:${px}px;height:${px}px"><path d="${FIAMMA}"/></svg><small>${n}</small></button>`;
+    }).join("");
+    const vNum = vv === "Auto" ? null : Number(vv);
+    const venVera = eco && vNum ? Math.min(vNum, 2) : vNum;
+    const tacche = [1, 2, 3, 4, 5].map(n => {
+      const on = venVera != null && n <= venVera, sel = String(n) === vv;
+      return `<button type="button" class="fks-vb${on ? " on" : ""}${sel ? " sel" : ""}${auto && sel ? " auto" : ""}" data-rven="${n}" aria-label="Ventola ${n}">
+        <i style="height:${6 + n * 5}px"></i><small>${n}</small></button>`;
+    }).join("");
+    const ICO = { Manuale: "mdi:hand-back-right-outline", Auto: "mdi:thermostat-auto", Eco: "mdi:leaf" };
+    const modi = mod ? (mod.attributes.options || []) : [];
+    const badge = auto ? `<span class="fks-auto" title="La sceglie la casa">A</span>` : "";
+
+    // Timer: un tasto solo; aperto mostra le scelte.
+    const tAtt = this._onceAttivo();
+    const timerTesto = tAtt ? `si spegne ${this._onceFra()}` : "Timer";
+
+    // Pellet: striscia corta.
+    const pl = r.pellet;
+    let pelHTML = "";
+    if (pl) {
+      const n = id => { const v = s(id); const z = v ? Number(v.state) : NaN; return isFinite(z) ? z : null; };
+      const liv = n(pl.serbatoio), ore = n(pl.ore), sacco = n(pl.sacco_kg) || 15, prezzo = n(pl.prezzo);
+      const kg = z => z == null ? "--" : z.toLocaleString("it-IT", { minimumFractionDigits: z > 0 && z < 1 ? 2 : 1, maximumFractionDigits: z > 0 && z < 1 ? 2 : 1 });
+      const eur = z => prezzo && z != null ? (z / sacco * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : "";
+      const pieno = Math.max(sacco, 16);
+      const perc = liv == null ? 0 : Math.max(0, Math.min(1, liv / pieno));
+      const yv = 30 - 22 * perc;
+      const oggi = n(pl.oggi), sett = n(pl.settimana), mese = n(pl.mese), sacchi = n(pl.sacchi);
+      const corr = n(pl.correzione);
+      pelHTML = `<div class="fks-pel">
+        <svg class="fks-silo" viewBox="0 0 24 34"><defs><clipPath id="fksclip${this._uidSilo || (this._uidSilo = Math.random().toString(36).slice(2, 7))}"><path d="M3 4h18v20l-9 8-9-8z"/></clipPath></defs>
+          <rect x="0" y="${yv.toFixed(1)}" width="24" height="34" clip-path="url(#fksclip${this._uidSilo})" class="fks-silo-p"/>
+          <path d="M3 4h18v20l-9 8-9-8z" class="fks-silo-c"/></svg>
+        <button type="button" class="fks-peltxt" data-stog="pel"><b>${liv == null ? "--" : kg(liv) + " kg"}${ore && liv ? ` · circa ${Math.round(ore)} h` : ""}</b>
+          <small>oggi ${kg(oggi)} kg${eur(oggi) ? " · " + eur(oggi) : ""} <ha-icon icon="mdi:chevron-${ap.pel ? "up" : "down"}"></ha-icon></small></button>
+        ${pl.carica ? `<button type="button" class="fks-sacco" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco</button>` : ""}
+      </div>
+      ${ap.pel ? `<div class="fks-pelper">
+        <span>Settimana <b>${kg(sett)} kg</b>${eur(sett) ? " · " + eur(sett) : ""}</span>
+        <span>Mese <b>${kg(mese)} kg</b>${eur(mese) ? " · " + eur(mese) : ""}</span>
+        <span>${sacchi ? `${sacchi} ${sacchi === 1 ? "sacco" : "sacchi"} caricati${prezzo ? " · " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}` : "Nessun sacco segnato: tocca «Sacco» quando carichi"}</span>
+        ${corr != null ? `<span>${Math.abs(corr - 1) < 0.05 ? "I sacchi confermano la stima." : `Stima ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} (non applicata)`}</span>` : ""}
+      </div>` : ""}`;
+    }
+
+    // Dettagli (chiusi): quello che prima riempiva la testa della card.
+    const ult = s(r.ultimo);
+    const um = ult && /^([ME])-p(\d)-f(\d)$/.exec(ult.state);
+    const ultimo = um ? `${um[1] === "E" ? "Eco" : (auto ? "Auto" : "Manuale")}, potenza ${um[2]}, ventola ${um[3] === "6" ? "auto" : um[3]}${hm(ult.last_changed) ? " alle " + hm(ult.last_changed) : ""}` : "";
+    const prossimo = new Date(); prossimo.setSeconds(0, 0); prossimo.setMinutes(Math.floor(prossimo.getMinutes() / 5) * 5 + 5);
+    const nota = auto ? "Auto: potenza e ventola le sceglie la casa da quanto manca alla temperatura voluta. Se tocchi una fiamma o una ventola torni in Manuale."
+      : eco ? "Eco: fiamma più dolce e ventola al massimo 2."
+      : "Ogni scelta arriva alla stufa dopo 2 secondi (suona il bip).";
+    const righeDett = [
+      `Stufa ${accesa ? "accesa" : "spenta"}${x.watt != null ? ` · la presa consuma ${Math.round(x.watt)} W` : ""}`,
+      auto && pot ? `Potenza scelta dalla casa alle ${hm(pot.last_changed)} · prossimo controllo alle ${hm(prossimo)}` : "",
+      ultimo ? `Ultimo comando mandato: ${ultimo}` : "",
+      nota,
+    ].filter(Boolean);
+
+    return `
+      <div class="fk-top">
+        <div class="fk-titolo">
+          <div class="fk-nome">${fhEsc(x.nome)}</div>
+          <div class="fk-modo" style="color:${x.m.c};--fh-giorno:${x.m.g || x.m.c}"><ha-icon icon="${x.m.i}"></ha-icon>${fhEsc(x.m.t)}</div>
+        </div>
+        <div class="fk-comandi">
+          <button type="button" class="fk-timerb${x.timerAcceso ? " on" : ""}" data-timer title="Programmi e orari"><ha-icon icon="mdi:calendar-clock"></ha-icon></button>
+          ${x.presaSt ? `<button type="button" class="fk-presa${x.presaOn ? " on" : ""}" data-presa title="${x.presaOn ? "Stacca la corrente" : "Dai corrente"}">
+            <ha-icon icon="mdi:power-plug${x.presaOn ? "" : "-off"}"></ha-icon></button>` : ""}
+          <button type="button" class="fk-power${x.acceso ? " on" : ""}" data-power ${x.senzaCorrente || x.nonRisponde ? "disabled" : ""} title="Accendi o spegni">
+            <ha-icon icon="mdi:power"></ha-icon></button>
+        </div>
+      </div>
+
+      ${x.senzaCorrente ? `<div class="fk-staccato"><ha-icon icon="mdi:power-plug-off"></ha-icon>Corrente staccata &mdash; la stufa non riceve comandi.</div>` : ""}
+      ${x.nonRisponde ? `<div class="fk-staccato"><ha-icon icon="mdi:wifi-off"></ha-icon>${fhEsc(x.nome)} non risponde.</div>` : ""}
+
+      <div class="fks-dialrow">
+        ${x.puoTemp ? `<button type="button" class="fks-pm" data-t="-" aria-label="Meno caldo">&minus;</button>` : "<span></span>"}
+        <div class="fks-dial${accesa ? " on" : ""}">
+          <svg viewBox="0 0 200 200">${spicchi}</svg>
+          <div class="fks-mezzo">
+            <small>voluta</small>
+            <b>${voluta != null ? f1(voluta).replace(",0", "") : "--"}<i>°</i></b>
+            <span>in sala ${sala != null ? f1(sala) : "--"}°</span>
+          </div>
+          ${badge ? `<div class="fks-dialbadge">${badge}</div>` : ""}
+        </div>
+        ${x.puoTemp ? `<button type="button" class="fks-pm" data-t="+" aria-label="Più caldo">+</button>` : "<span></span>"}
+      </div>
+      <div class="fks-stato${accesa ? " on" : ""}">${fhEsc(stato)}</div>
+
+      ${mod ? `<div class="fks-modi" style="grid-template-columns:repeat(${modi.length},minmax(0,1fr));--fk-c:#ff8a4c;--fk-g:#b3400e">
+        ${modi.map(o => `<button type="button" class="fk-rb txt${o === mv ? " sel" : ""}" data-rmodo="${fhEsc(o)}"><ha-icon icon="${ICO[o] || "mdi:circle-outline"}"></ha-icon>${fhEsc(o)}</button>`).join("")}
+      </div>` : ""}
+
+      ${pot ? `<div class="fks-blocco"><div class="fks-lab">Fiamma ${badge}${auto ? "<em>la sceglie la casa</em>" : ""}</div>
+        <div class="fks-fiamme">${fiamme}</div></div>` : ""}
+      ${ven ? `<div class="fks-blocco"><div class="fks-lab">Ventola ${badge}${auto ? "<em>la sceglie la casa</em>" : eco ? "<em>in Eco al massimo 2</em>" : ""}</div>
+        <div class="fks-venti">${tacche}<button type="button" class="fks-vauto${vv === "Auto" ? " sel" : ""}" data-rven="Auto">Auto</button></div></div>` : ""}
+
+      <div class="fks-tasti">
+        <button type="button" class="fks-tb${tAtt ? " on" : ""}${ap.timer ? " aperto" : ""}" data-stog="timer"><ha-icon icon="mdi:timer-outline"></ha-icon>${fhEsc(timerTesto)}</button>
+        <button type="button" class="fks-tb${ap.dett ? " aperto" : ""}" data-stog="dett"><ha-icon icon="mdi:information-outline"></ha-icon>Dettagli</button>
+      </div>
+      ${ap.timer ? `<div class="fks-pannello" style="--fk-c:#ff8a4c;--fk-g:#b3400e">
+        <div class="fks-tgrid">${[[30, "30 min"], [60, "1 ora"], [120, "2 ore"], [180, "3 ore"]].map(([mm, t]) =>
+          `<button type="button" class="fk-rb txt" data-rtimer="${mm}">${t}</button>`).join("")}
+          <button type="button" class="fk-rb txt" data-rprog>Altro</button></div>
+        ${tAtt ? `<div class="fks-tatt">Si spegne alle <b>${fhEsc(this._onceOra)}</b><button type="button" class="fk-rb txt" data-tann>Annulla</button></div>` : `<div class="fks-nota">Spegne la stufa all'ora scelta; la presa resta accesa.</div>`}
+      </div>` : ""}
+      ${ap.dett ? `<div class="fks-pannello">${righeDett.map(t => `<div class="fks-nota">${fhEsc(t)}</div>`).join("")}
+        ${x.vociDett.length ? `<button type="button" class="fk-piu" data-piu><ha-icon icon="mdi:chart-bar"></ha-icon><span>${fhEsc(fkElenco(x.vociDett))}</span><ha-icon class="fk-piuch" icon="mdi:chevron-right"></ha-icon></button>` : ""}
+      </div>` : ""}
+
+      ${pelHTML}
+      <div class="fks-fondo"></div>`;
+  }
+
   _regolaHTML(r) {
     const s = id => (id && this._hass.states[id]) || null;
     const pot = s(r.potenza), ven = s(r.ventola), mod = s(r.modo), acc = s(r.acceso);
@@ -13630,6 +13806,13 @@ class FaberClima extends HTMLElement {
     // stufa (termostato in off -> switch.pellet off), la presa resta accesa
     // perche la stufa deve raffreddarsi. Stessa automazione "una volta" del
     // tasto timer in alto, quindi la vedono e la annullano tutti e due.
+    // Pannelli della stufa (timer, dettagli, pellet): aperti/chiusi a tocco.
+    this._body.querySelectorAll("[data-stog]").forEach(b => b.addEventListener("click", () => {
+      fhVibra(6);
+      const ap = this._stApri || (this._stApri = {});
+      ap[b.dataset.stog] = !ap[b.dataset.stog];
+      this._imp = null; this._render();
+    }));
     this._body.querySelectorAll("[data-rtimer]").forEach(b => b.addEventListener("click", async () => {
       fhVibra();
       const d = new Date(Date.now() + Number(b.dataset.rtimer) * 60000);
@@ -13883,6 +14066,76 @@ const FK_CSS = `
   .fk-peltxt b{font-weight:900;opacity:1}
   .fk-pelsacchi{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:700;opacity:.9}
   .fk-pelbtn{padding:10px 12px;flex:0 0 auto}
+  /* ---- stufa a telecomando (_stufaHTML) ---- */
+  .fks-dialrow{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;align-items:center;gap:6px;margin-top:2px}
+  .fks-pm{width:52px;height:52px;border-radius:50%;cursor:pointer;font:inherit;font-size:26px;font-weight:800;line-height:1;
+    border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.07);color:inherit;display:flex;align-items:center;justify-content:center}
+  .fks-pm:active{transform:scale(.94)}
+  .fks-dial{position:relative;width:min(100%,206px);aspect-ratio:1;margin:0 auto}
+  .fks-dial svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+  .fks-seg{fill:none;stroke:rgba(255,255,255,.12);stroke-width:13;stroke-linecap:round;transition:stroke .3s}
+  .fks-seg.on{filter:drop-shadow(0 0 5px rgba(255,120,40,.45))}
+  .fks-mezzo{position:absolute;inset:22%;border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);text-align:center}
+  .fks-dial.on .fks-mezzo{background:radial-gradient(circle at 50% 70%,rgba(255,138,76,.22),rgba(255,138,76,.04) 70%)}
+  .fks-mezzo small{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.1em;opacity:.55}
+  .fks-mezzo b{font-size:46px;font-weight:900;line-height:1;font-variant-numeric:tabular-nums;margin-top:2px}
+  .fks-mezzo b i{font-style:normal;font-size:24px;font-weight:800;opacity:.6;vertical-align:top}
+  .fks-mezzo span{font-size:12px;font-weight:700;opacity:.7;margin-top:5px}
+  .fks-dialbadge{position:absolute;left:50%;bottom:4%;transform:translateX(-50%)}
+  .fks-auto{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:6px;font-size:10.5px;font-weight:900;
+    border:1px dashed #ff8a4c;color:#ff8a4c;vertical-align:middle;margin-left:4px}
+  .fks-stato{text-align:center;font-size:14px;font-weight:800;opacity:.75;margin-top:-2px}
+  .fks-stato.on{color:#ff8a4c;opacity:1}
+  .fks-modi{display:grid;gap:6px}
+  .fks-modi .fk-rb{padding:11px 2px}
+  .fks-blocco{display:flex;flex-direction:column;gap:6px}
+  .fks-lab{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.09em;opacity:.6;display:flex;align-items:center;gap:4px}
+  .fks-lab em{font-style:normal;text-transform:none;letter-spacing:0;font-weight:700;opacity:.8;margin-left:2px}
+  .fks-fiamme,.fks-venti{display:grid;gap:6px;align-items:end}
+  .fks-fiamme{grid-template-columns:repeat(5,minmax(0,1fr))}
+  .fks-venti{grid-template-columns:repeat(5,minmax(0,1fr)) minmax(0,1.3fr)}
+  .fks-fl,.fks-vb,.fks-vauto{height:64px;border-radius:14px;cursor:pointer;font:inherit;color:var(--fh-c-muted,#93a1b0);
+    border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;
+    gap:3px;padding:6px 2px;min-width:0;transition:background .2s,border-color .2s,color .2s}
+  .fks-fl svg{fill:currentColor;opacity:.45;transition:opacity .2s}
+  .fks-fl small,.fks-vb small{font-size:10.5px;font-weight:800;opacity:.7}
+  .fks-fl.on{color:#ff8a4c}
+  .fks-fl.on svg{opacity:1}
+  .fks-vb i{display:block;width:12px;border-radius:3px;background:currentColor;opacity:.35}
+  .fks-vb.on{color:#4fb6f7}
+  .fks-vb.on i{opacity:1}
+  .fks-fl.sel,.fks-vb.sel,.fks-vauto.sel{border-color:color-mix(in srgb,currentColor 60%,transparent);background:color-mix(in srgb,currentColor 14%,transparent)}
+  .fks-fl.sel.auto,.fks-vb.sel.auto{border-style:dashed}
+  .fks-vauto{justify-content:center;font-size:12.5px;font-weight:800}
+  .fks-vauto.sel{color:#4fb6f7}
+  .fks-tasti{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .fks-tb{display:flex;align-items:center;justify-content:center;gap:7px;padding:12px 8px;border-radius:14px;cursor:pointer;font:inherit;
+    font-size:13px;font-weight:800;color:inherit;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);min-width:0;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fks-tb ha-icon{--mdc-icon-size:18px;flex:0 0 auto}
+  .fks-tb.on{color:#ff8a4c;border-color:rgba(255,138,76,.55);background:rgba(255,138,76,.12)}
+  .fks-tb.aperto{border-color:rgba(255,255,255,.3)}
+  .fks-pannello{display:flex;flex-direction:column;gap:8px;padding:11px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08)}
+  .fks-tgrid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+  .fks-tgrid .fk-rb{padding:10px 2px}
+  .fks-tatt{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;font-weight:700}
+  .fks-tatt .fk-rb{padding:8px 12px;flex:0 0 auto}
+  .fks-nota{font-size:11.5px;font-weight:700;opacity:.72;line-height:1.4}
+  .fks-pel{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09)}
+  .fks-silo{width:24px;height:34px;flex:0 0 auto}
+  .fks-silo-p{fill:#c98a3e}
+  .fks-silo-c{fill:none;stroke:currentColor;stroke-width:1.6;opacity:.6}
+  .fks-peltxt{flex:1;min-width:0;text-align:left;cursor:pointer;font:inherit;color:inherit;background:none;border:0;padding:0}
+  .fks-peltxt b{display:block;font-size:15px;font-weight:900;font-variant-numeric:tabular-nums}
+  .fks-peltxt small{display:flex;align-items:center;gap:2px;font-size:11.5px;font-weight:700;opacity:.7;margin-top:2px}
+  .fks-peltxt small ha-icon{--mdc-icon-size:15px}
+  .fks-sacco{flex:0 0 auto;display:flex;align-items:center;gap:5px;padding:10px 12px;border-radius:12px;cursor:pointer;font:inherit;font-size:12.5px;font-weight:800;
+    color:inherit;border:1px solid rgba(201,138,62,.55);background:rgba(201,138,62,.14)}
+  .fks-sacco ha-icon{--mdc-icon-size:17px}
+  .fks-pelper{display:flex;flex-direction:column;gap:5px;padding:4px 4px 0;font-size:12px;font-weight:700;opacity:.85}
+  .fks-pelper b{font-weight:900}
+  .fks-fondo{height:4px}
   .fk-regstato{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:12.5px}
   .fk-regstato b{font-weight:900}
   .fk-regstato small{flex-basis:100%;padding-left:16px;font-size:11px;font-weight:700;opacity:.65;line-height:1.4}
