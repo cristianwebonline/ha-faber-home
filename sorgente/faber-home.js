@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.160.1";
+const FH_VERSION = "0.161.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -7221,6 +7221,10 @@ const FH_CSS = `
   /* Il tasto "Ventola, alette e consumi" e disegnato col bianco trasparente:
      di giorno sul vetro chiaro sparirebbe come tutto il resto. */
   .fh-app.vetro.chiaro .fk-piu{background:rgba(15,23,42,.05)!important;border-color:rgba(15,23,42,.16)!important}
+  /* Regolazioni della stufa (potenza, ventola, modo): stessi bianchi trasparenti. */
+  .fh-app.vetro.chiaro .fk-reg{background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.12)!important}
+  .fh-app.vetro.chiaro .fk-rb:not(.sel){background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.16)!important}
+  .fh-app.vetro.chiaro .fk-rb.sel{color:var(--fk-g)!important}
 
   /* I FOGLI CHE SI APRONO, DI GIORNO.
      Hanno il fondo scuro scritto dentro di se ma prendono il testo dal tema
@@ -12414,7 +12418,9 @@ class FaberClima extends HTMLElement {
       v(c.temp), v(c.humidity), v(c.power), v(c.presa),
       c.name, c.mostra_ventola, c.mostra_alette, c.mostra_programmi, c.aspetto,
       c.energy, c.prezzo_kwh, c.storico_giorni, this._onceAttivo() ? this._onceOra + this._onceFra() : "",
-      ["on", "off"].map(q => { const e = this._timerEntita(q); return e ? this._hass.states[e].state : ""; }).join(",")].join("|");
+      ["on", "off"].map(q => { const e = this._timerEntita(q); return e ? this._hass.states[e].state : ""; }).join(","),
+      // Regolazioni della stufa (potenza, ventola, modo): stanno in aiutanti di HA, non nel clima.
+      c.regola ? JSON.stringify(c.regola) + ["potenza", "ventola", "modo", "acceso"].map(k => v(c.regola[k])).join(",") : ""].join("|");
   }
 
   _render() {
@@ -12568,6 +12574,8 @@ class FaberClima extends HTMLElement {
         }).join("")}
       </div>
 
+      ${this._cfg.regola ? this._regolaHTML(this._cfg.regola) : ""}
+
       ${(uman != null || watt != null) ? `<div class="fk-info">
         ${uman != null ? `<span><ha-icon icon="mdi:water-percent"></ha-icon>${Math.round(uman)}%</span>` : ""}
         ${watt != null ? `<span><ha-icon icon="mdi:lightning-bolt"></ha-icon>${Math.round(watt)} W</span>` : ""}
@@ -12629,6 +12637,7 @@ class FaberClima extends HTMLElement {
     q("[data-modo]").forEach(b => b.addEventListener("click", () => this._srv("set_hvac_mode", { hvac_mode: b.dataset.modo })));
     const bpiu = this._body.querySelector("[data-piu]");
     if (bpiu) bpiu.addEventListener("click", () => this._openDettagli());
+    if (this._cfg.regola) this._regolaTocchi(this._cfg.regola);
 
     // Il foglio dei dettagli, se e aperto, mostra gli stessi valori: quando la
     // card si ridisegna si ridisegna anche lui, altrimenti resta indietro e la
@@ -13255,6 +13264,59 @@ class FaberClima extends HTMLElement {
 
   // Le opzioni sono tante (il condizionatore della sala ha 13 programmi): una
   // riga che scorre di lato, non una griglia che allunga la card all'infinito.
+  // ------------------------------------------- regolazioni della stufa a pellet
+  // Stufa MCZ della sala (08/12/26): il telecomando radio manda tutto insieme
+  // (modo, potenza, ventola) e HA lo rifa col Broadlink. Le scelte stanno in tre
+  // aiutanti; l'automazione di HA manda il codice 2 s dopo l'ultimo tocco e solo
+  // a stufa accesa. config: regola: {modo, potenza, ventola, acceso}
+  _regolaHTML(r) {
+    const s = id => (id && this._hass.states[id]) || null;
+    const pot = s(r.potenza), ven = s(r.ventola), mod = s(r.modo), acc = s(r.acceso);
+    const pv = pot && isFinite(Number(pot.state)) ? Math.round(Number(pot.state)) : null;
+    const vv = ven ? ven.state : null;
+    const mv = mod ? mod.state : null;
+    const accesa = acc ? acc.state === "on" : true;
+    const ICO = { Manuale: "mdi:hand-back-right-outline", Auto: "mdi:thermostat-auto", Eco: "mdi:leaf" };
+    const modi = mod ? (mod.attributes.options || []) : [];
+    const venti = ven ? (ven.attributes.options || []) : [];
+    const nota = !accesa ? "Stufa spenta: le scelte partono da sole alla prossima accensione."
+      : mv === "Auto" ? "Auto: la potenza la sceglie la casa da quanto manca alla temperatura. Se tocchi una potenza torni in Manuale."
+      : mv === "Eco" ? "Eco: fiamma più dolce e ventola al massimo 2. Ogni scelta fa suonare la stufa."
+      : "Ogni scelta arriva alla stufa dopo 2 secondi (suona il bip).";
+    const tasto = (attr, val, sel, testo, icona) => `<button type="button" class="fk-rb${sel ? " sel" : ""}${icona || isNaN(Number(testo)) ? " txt" : ""}"
+      ${attr}="${fhEsc(val)}">${icona ? `<ha-icon icon="${icona}"></ha-icon>` : ""}${fhEsc(testo)}</button>`;
+    return `<div class="fk-reg" style="--fk-c:#ff8a4c;--fk-g:#b3400e">
+      ${mod ? `<div class="fk-regr"><div class="fk-reglab">Modo</div>
+        <div class="fk-regb" style="grid-template-columns:repeat(${modi.length},minmax(0,1fr))">
+          ${modi.map(o => tasto("data-rmodo", o, o === mv, o, ICO[o] || "mdi:circle-outline")).join("")}</div></div>` : ""}
+      ${pot ? `<div class="fk-regr"><div class="fk-reglab">Potenza fiamma${mv === "Auto" ? " &middot; la sceglie la casa" : ""}</div>
+        <div class="fk-regb${mv === "Auto" ? " auto" : ""}" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+          ${[1, 2, 3, 4, 5].map(n => tasto("data-rpot", n, n === pv, String(n))).join("")}</div></div>` : ""}
+      ${ven ? `<div class="fk-regr"><div class="fk-reglab">Ventola${mv === "Eco" ? " &middot; in Eco al massimo 2" : ""}</div>
+        <div class="fk-regb" style="grid-template-columns:repeat(${venti.length},minmax(0,1fr))">
+          ${venti.map(o => tasto("data-rven", o, o === vv, o)).join("")}</div></div>` : ""}
+      <div class="fk-regnota">${fhEsc(nota)}</div>
+    </div>`;
+  }
+
+  _regolaTocchi(r) {
+    const mv = r.modo && this._hass.states[r.modo] ? this._hass.states[r.modo].state : null;
+    const sel = (id, o) => this._hass.callService("input_select", "select_option", { entity_id: id, option: o });
+    this._body.querySelectorAll("[data-rmodo]").forEach(b => b.addEventListener("click", () => {
+      fhVibra(); sel(r.modo, b.dataset.rmodo);
+    }));
+    this._body.querySelectorAll("[data-rven]").forEach(b => b.addEventListener("click", () => {
+      fhVibra(); sel(r.ventola, b.dataset.rven);
+    }));
+    this._body.querySelectorAll("[data-rpot]").forEach(b => b.addEventListener("click", () => {
+      fhVibra();
+      // In Auto la potenza la sceglie la casa: chi tocca un numero vuole
+      // decidere lui, quindi si torna in Manuale con quel numero.
+      if (mv === "Auto" && r.modo) sel(r.modo, "Manuale");
+      this._hass.callService("input_number", "set_value", { entity_id: r.potenza, value: Number(b.dataset.rpot) });
+    }));
+  }
+
   _riga(etichetta, chiave, valori, attuale, mappa) {
     return `<div class="fk-riga">
       <div class="fk-rlab">${fhEsc(etichetta)}</div>
@@ -13447,7 +13509,22 @@ const FK_CSS = `
   .fk-staccato ha-icon{--mdc-icon-size:17px;flex:0 0 auto}
   /* Senza corrente i comandi restano visibili ma spenti: nasconderli
      farebbe sembrare la card rotta invece che l'apparecchio staccato. */
-  .fk.staccato .fk-modi,.fk.staccato .fk-riga,.fk.staccato .fk-target{opacity:.4;pointer-events:none}
+  .fk.staccato .fk-modi,.fk.staccato .fk-riga,.fk.staccato .fk-target,.fk.staccato .fk-reg{opacity:.4;pointer-events:none}
+  .fk-reg{display:flex;flex-direction:column;gap:10px;padding:11px;border-radius:16px;
+    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}
+  .fk-reglab{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.09em;opacity:.55;margin-bottom:6px}
+  .fk-regb{display:grid;gap:6px}
+  .fk-rb{min-width:0;padding:10px 2px;border-radius:12px;cursor:pointer;font:inherit;font-size:15px;font-weight:900;
+    border:1px solid rgba(255,255,255,.11);background:rgba(255,255,255,.05);color:var(--fh-c-muted,#93a1b0);
+    display:flex;align-items:center;justify-content:center;gap:5px;font-variant-numeric:tabular-nums;
+    white-space:nowrap;overflow:hidden;transition:background .2s,color .2s,border-color .2s}
+  .fk-rb.txt{font-size:11.5px;font-weight:800}
+  .fk-rb ha-icon{--mdc-icon-size:16px;flex:0 0 auto}
+  .fk-rb:hover{background:rgba(255,255,255,.1)}
+  .fk-rb.sel{color:var(--fk-c);border-color:color-mix(in srgb,var(--fk-c) 60%,transparent);
+    background:color-mix(in srgb,var(--fk-c) 18%,transparent)}
+  .fk-regb.auto .fk-rb.sel{border-style:dashed}
+  .fk-regnota{font-size:11px;font-weight:700;opacity:.65;line-height:1.35}
   .fk-centro{display:flex;align-items:center;gap:14px;padding:2px 0}
   /* Lo split disegnato: le onde d'aria scorrono solo quando e acceso. Prima
      erano tre trattini nudi, che spenti sembravano un disegno rotto. */
