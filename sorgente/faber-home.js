@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.172.0";
+const FH_VERSION = "0.172.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -3111,7 +3111,7 @@ class FaberHome extends HTMLElement {
     } else parti.push("Accesa");
     if (stanza) parti.push("stanza " + stanza + "°");
     const w = n(v(cd.power));
-    if (w && Number(v(cd.power)) > 0 && !reg) parti.push(Math.round(Number(v(cd.power))) + " W");
+    if (w && Number(v(cd.power)) > 0) parti.push(Math.round(Number(v(cd.power))) + " W");
     return parti.join(" · ");
   }
 
@@ -13696,7 +13696,7 @@ class FaberClima extends HTMLElement {
         </div>
         ${x.puoTemp ? `<button type="button" class="fks-pm" data-t="+" aria-label="Più caldo">+</button>` : "<span></span>"}
       </div>
-      <div class="fks-stato${accesa ? " on" : ""}">${fhEsc(stato)}</div>
+      <div class="fks-stato${accesa ? " on" : ""}">${fhEsc(stato)}${x.watt != null && x.presaOn !== false ? ` · ${Math.round(x.watt)} W` : ""}</div>
 
       ${mod ? `<div class="fks-modi" style="grid-template-columns:repeat(${modi.length},minmax(0,1fr));--fk-c:#ff8a4c;--fk-g:#b3400e">
         ${modi.map(o => `<button type="button" class="fk-rb txt${o === mv ? " sel" : ""}" data-rmodo="${fhEsc(o)}"><ha-icon icon="${ICO[o] || "mdi:circle-outline"}"></ha-icon>${fhEsc(o)}</button>`).join("")}
