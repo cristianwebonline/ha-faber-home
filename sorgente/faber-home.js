@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.171.0";
+const FH_VERSION = "0.172.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -2364,8 +2364,11 @@ class FaberHome extends HTMLElement {
       let n = 0, trovata = null;
       (pg.rows || []).forEach(r => (r.cols || []).forEach(c => (c.cards || []).forEach(cd => {
         n++;
-        if (trovata || !cd || cd.type !== "custom:faber-clima" || !cd.regola || !cd.climate) return;
-        const sue = [cd.climate, cd.presa, cd.power, cd.energy].concat(Object.values(cd.regola));
+        if (trovata || !cd) return;
+        let sue = null;
+        if (cd.type === "custom:faber-clima" && cd.regola && cd.climate) sue = [cd.climate, cd.presa, cd.power, cd.energy].concat(Object.values(cd.regola));
+        if (cd.type === "custom:faber-stufa-ir") sue = [cd.presa, cd.potenza, cd.stato, cd.comando];
+        if (!sue) return;
         if (sue.includes(id)) trovata = cd;
       })));
       if (trovata && (!meglio || n < meglio.n)) meglio = { i, n, cd: trovata };
@@ -2382,7 +2385,8 @@ class FaberHome extends HTMLElement {
     // Un foglio Faber aperto (stanze, regola...) si chiude: la card sta sotto.
     document.querySelectorAll(".fhf-scrim").forEach(x => x.remove());
     const scorri = () => {
-      const el = [...(this._cardEls ? this._cardEls.values() : [])].find(x => x && x.isConnected && x.tagName === "FABER-CLIMA" && x._cfg && x._cfg.climate === dove.cd.climate && x.getClientRects().length);
+      const el = [...(this._cardEls ? this._cardEls.values() : [])].find(x => x && x.isConnected && x.getClientRects().length && x._cfg && (
+        (x.tagName === "FABER-CLIMA" && dove.cd.climate && x._cfg.climate === dove.cd.climate) || (x.tagName === "FABER-STUFA-IR" && x._cfg.presa === dove.cd.presa)));
       if (!el) return;
       el.scrollIntoView({ behavior: "smooth", block: "start" });
       el.classList.remove("fh-trovata"); void el.offsetWidth; el.classList.add("fh-trovata");
@@ -3165,7 +3169,7 @@ class FaberHome extends HTMLElement {
         n++;
         if (!k) return;
         if (cd.climate && k.type === "custom:faber-clima" && k.climate === cd.climate) ok = true;
-        if (!cd.climate && k.type === "custom:faber-pulsantiera" && cd.fh_se && k.presa === cd.fh_se) ok = true;
+        if (!cd.climate && (k.type === "custom:faber-pulsantiera" || k.type === "custom:faber-stufa-ir") && cd.fh_se && k.presa === cd.fh_se) ok = true;
       })));
       if (ok && (!meglio || n < meglio.n)) meglio = { i, n };
     });
@@ -7444,6 +7448,8 @@ const FH_CSS = `
   .fh-app.vetro.chiaro .fks-seg:not(.on){stroke:rgba(15,23,42,.12)!important}
   .fh-app.vetro.chiaro .fks-fl.on,.fh-app.vetro.chiaro .fks-stato.on,.fh-app.vetro.chiaro .fks-tb.on{color:#c2410c!important}
   .fh-app.vetro.chiaro .fks-auto{color:#c2410c!important;border-color:#c2410c!important}
+  .fh-app.vetro.chiaro .fir-t:not(.mandato),.fh-app.vetro.chiaro .fir-gr input{background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.14)!important}
+  .fh-app.vetro.chiaro .fir-gr.oggi b{color:#c2410c!important}
   .fh-app.vetro.chiaro .fks-vb.on,.fh-app.vetro.chiaro .fks-vauto.sel{color:#0369a1!important}
   .fh-app.vetro.chiaro .fk-rb.sel{color:var(--fk-g)!important}
   .fh-app.vetro.chiaro .fk-regstato.on b,
@@ -14181,6 +14187,25 @@ const FK_CSS = `
   .fks-pelper{display:flex;flex-direction:column;gap:5px;padding:4px 4px 0;font-size:12px;font-weight:700;opacity:.85}
   .fks-pelper b{font-weight:900}
   .fks-fondo{height:4px}
+  .fks-mezzo .fir-fl{display:block;height:24px;width:24px;min-width:0;border:0;background:none;padding:0;margin:0 0 2px;border-radius:0}
+  .fks-mezzo .fir-fl svg{position:static;inset:auto;width:24px;height:24px;overflow:visible}
+  .fir-dialrow{grid-template-columns:0 minmax(0,1fr) 0}
+  .fir-coppie{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .fir-coppia{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .fir-due{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+  .fir-t{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:64px;padding:8px 4px;border-radius:16px;
+    cursor:pointer;font:inherit;font-size:12px;font-weight:800;color:inherit;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.06);
+    min-width:0;transition:background .2s,border-color .2s,transform .1s}
+  .fir-t ha-icon{--mdc-icon-size:24px}
+  .fir-t:active{transform:scale(.96)}
+  .fir-t:disabled{opacity:.4;cursor:default}
+  .fir-t.mandato{border-color:rgba(52,199,89,.7);background:rgba(52,199,89,.16);color:#34c759}
+  .fir-modo{flex-direction:row;min-height:48px;gap:8px;font-size:13px}
+  .fir-onesta{text-align:center}
+  .fir-gr{display:grid;grid-template-columns:minmax(0,1fr) 78px 78px auto;align-items:center;gap:6px;font-size:12.5px}
+  .fir-gr input{min-width:0;padding:7px 4px;border-radius:10px;font:inherit;font-size:12px;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);color:inherit}
+  .fir-gr.oggi b{color:#ff8a4c}
+  .fir-gr.off input{opacity:.45}
   .fk-regstato{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:12.5px}
   .fk-regstato b{font-weight:900}
   .fk-regstato small{flex-basis:100%;padding-left:16px;font-size:11px;font-weight:700;opacity:.65;line-height:1.4}
@@ -14272,6 +14297,220 @@ const FK_CSS = `
 `;
 
 customElements.define("faber-clima", FaberClima);
+// ======================================================= STUFA A INFRAROSSI
+// faber-stufa-ir (08/12/26, Stufa camera P1, Eva Calor): la stufa ha solo il
+// telecomando a infrarossi (Broadlink) e non dice niente di se. Lo stato vero
+// si legge dai watt della presa (accensione 300-350 W, a regime 80-112 W,
+// raffreddamento ~90 W fermo, spenta 3-5 W) e dall'aiutante «accesa» che
+// l'automazione corregge coi watt. Fiamma e Temp sono passi su/giu: la stufa
+// non dice a che livello e. Stessi pezzi grafici della stufa sala (FK_CSS).
+// config: name, presa, potenza, temp, stato, comando (script accendi/spegni),
+// remote, device, cmd: {fiamma_su, fiamma_giu, temp_su, temp_giu, modo},
+// programma: {prefisso: "stufa_p1"} (input_boolean.<p>_<giorno>,
+// input_datetime.<p>_<giorno>_accende/_spegne).
+const FIR_GIORNI = ["domenica", "lunedi", "martedi", "mercoledi", "giovedi", "venerdi", "sabato"];
+const FIR_NOMI = ["Domenica", "Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato"];
+class FaberStufaIr extends HTMLElement {
+  setConfig(c) {
+    this._cfg = Object.assign({ name: "Stufa", cmd: {} }, JSON.parse(JSON.stringify(c || {})));
+    this._built = false; this._imp = null; this._apri = this._apri || {};
+    if (this._hass) this._render();
+  }
+  set hass(h) { this._hass = h; this._render(); }
+  getCardSize() { return 6; }
+
+  _s(id) { return (id && this._hass && this._hass.states[id]) || null; }
+  _n(id) { const s = this._s(id); const x = s ? Number(s.state) : NaN; return isFinite(x) ? x : null; }
+  _timerId() { return "faber_stufa_once_off_" + String(this._cfg.presa || this._cfg.name).replace(/[^a-z0-9]+/gi, "_").toLowerCase(); }
+  _timerEnt() {
+    const id = this._timerId();
+    return Object.keys(this._hass.states).find(e => e.startsWith("automation.") && this._hass.states[e].attributes.id === id) || null;
+  }
+  _timerOn() { const e = this._timerEnt(); return !!e && this._hass.states[e].state === "on"; }
+
+  // Lo stato vero, dai watt.
+  _stato() {
+    const c = this._cfg;
+    const presa = this._s(c.presa), w = this._n(c.potenza), st = this._s(c.stato);
+    const segnata = st ? st.state === "on" : false;
+    if (presa && presa.state !== "on") return { k: "staccata", t: "Senza corrente", w };
+    if (w == null) return { k: segnata ? "brucia" : "spenta", t: segnata ? "Accesa" : "Spenta", w };
+    if (w >= 200) return { k: "accende", t: "Si accende", w };
+    if (w > 20) return segnata ? { k: "brucia", t: "Accesa · brucia", w } : { k: "raffredda", t: "Si raffredda", w };
+    return { k: "spenta", t: "Spenta", w };
+  }
+
+  _impronta() {
+    const c = this._cfg, v = id => { const s = this._s(id); return s ? s.state + s.last_changed : ""; };
+    const p = (c.programma && c.programma.prefisso) || "";
+    const prog = p ? FIR_GIORNI.map(g => v(`input_boolean.${p}_${g}`) + v(`input_datetime.${p}_${g}_accende`) + v(`input_datetime.${p}_${g}_spegne`)).join(",") : "";
+    const te = this._timerEnt();
+    return [v(c.presa), v(c.potenza), v(c.temp), v(c.stato), prog, te ? v(te) : "", this._tOra || "",
+      JSON.stringify(this._apri), document.querySelector(".fh-app.chiaro") ? 1 : 0, Math.floor(Date.now() / 60000)].join("|");
+  }
+
+  _render() {
+    if (!this._hass || !this._cfg) return;
+    const imp = this._impronta();
+    if (this._built && imp === this._imp) return;
+    this._imp = imp;
+    if (!this._built) {
+      this.innerHTML = `<style>${FK_CSS}</style><ha-card class="fk"><div class="fk-body"></div></ha-card>`;
+      this._card = this.querySelector(".fk"); this._body = this.querySelector(".fk-body"); this._built = true;
+    }
+    if (this._timerOn() && !this._tOra && !this._tLeggo) {
+      this._tLeggo = true;
+      this._hass.callApi("get", "config/automation/config/" + this._timerId()).then(cf => {
+        const t = ((cf && (cf.triggers || cf.trigger)) || [])[0];
+        this._tOra = t && typeof t.at === "string" ? t.at.slice(0, 5) : null; this._tLeggo = false; this._imp = null; this._render();
+      }).catch(() => { this._tLeggo = false; });
+    }
+    if (!this._timerOn()) this._tOra = null;
+    const c = this._cfg, ap = this._apri;
+    const st = this._stato();
+    const presa = this._s(c.presa), presaOn = presa ? presa.state === "on" : true;
+    const temp = this._n(c.temp);
+    const f1 = v => (Math.round(v * 10) / 10).toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const brucia = st.k === "brucia", acc = st.k === "accende", viva = brucia || acc;
+    const adesso = Date.now();
+    const fase = (ms, extra) => `animation-delay:-${((adesso % ms) / 1000 + (extra || 0)).toFixed(2)}s`;
+    const R = 86, C = 100, gap = 7, seg = (270 - gap * 4) / 5;
+    const arco = (a0, a1) => { const p = a => { const t = (a - 90) * Math.PI / 180; return [C + R * Math.cos(t), C + R * Math.sin(t)]; };
+      const [x0, y0] = p(a0), [x1, y1] = p(a1); return `M${x0.toFixed(1)} ${y0.toFixed(1)} A${R} ${R} 0 0 1 ${x1.toFixed(1)} ${y1.toFixed(1)}`; };
+    const FUOCO = ["#ffc24a", "#ffa63d", "#ff8a33", "#ff6a2a", "#f04a24"];
+    const spicchi = [0, 1, 2, 3, 4].map(i => { const a0 = 225 + i * (seg + gap);
+      return `<path d="${arco(a0, a0 + seg)}" class="fks-seg${viva ? " on" : ""}${brucia ? " vivo" : ""}" style="${viva ? `stroke:${FUOCO[i]};${fase(3200, i * 0.5)}` : ""}"/>`; }).join("");
+    const FIAMMA = "M12 2c.8 3.2-.6 5-2.4 6.8C7.8 10.6 6 12.6 6 15.6a6 6 0 0 0 12 0c0-2.8-1.6-4.6-2.8-5.8.1 1.6-.6 2.9-1.8 3.4.7-3.6-.2-7.6-1.4-11.2z";
+    const CUORE = "M12 11c.5 1.8-.4 2.8-1.3 3.8-.6.7-1 1.4-1 2.3a2.3 2.3 0 0 0 4.6 0c0-1.4-.8-2.2-1.2-2.8 0 .8-.3 1.3-.8 1.5.3-1.6-.1-3.3-.3-4.8z";
+    const fiammaGrande = `<div class="fks-fl fir-fl${viva ? " on" : ""}${brucia ? " vivo" : ""}"><svg viewBox="0 0 24 24"><g class="fks-fg" style="${brucia ? fase(1300) : ""}"><path d="${FIAMMA}"/><path class="fks-cuore" d="${CUORE}" style="${brucia ? fase(900, 0.3) : ""}"/></g></svg></div>`;
+    const tasto = (k, ic, t) => c.cmd[k] ? `<button type="button" class="fir-t" data-ir="${k}" ${presaOn ? "" : "disabled"}><ha-icon icon="${ic}"></ha-icon><span>${t}</span></button>` : "";
+    // Programma della settimana (aiutanti della presa P1).
+    const p = c.programma && c.programma.prefisso;
+    const oggi = new Date().getDay();
+    const hm = id => { const s = this._s(id); return s ? String(s.state).slice(0, 5) : "--:--"; };
+    let progRiga = "", progPan = "";
+    if (p) {
+      const gO = FIR_GIORNI[oggi], attivoO = this._s(`input_boolean.${p}_${gO}`);
+      progRiga = attivoO && attivoO.state === "on" ? `Oggi la presa si accende alle ${hm(`input_datetime.${p}_${gO}_accende`)}, si stacca alle ${hm(`input_datetime.${p}_${gO}_spegne`)} (a stufa fredda)`
+        : "Oggi niente accensione automatica della presa";
+      if (ap.prog) progPan = `<div class="fks-pannello">${[1, 2, 3, 4, 5, 6, 0].map(i => { const g = FIR_GIORNI[i]; const a = this._s(`input_boolean.${p}_${g}`); const on = a && a.state === "on";
+        return `<div class="fir-gr${i === oggi ? " oggi" : ""}${on ? "" : " off"}"><b>${FIR_NOMI[i]}</b>
+          <input type="time" data-pora="input_datetime.${p}_${g}_accende" value="${hm(`input_datetime.${p}_${g}_accende`)}">
+          <input type="time" data-pora="input_datetime.${p}_${g}_spegne" value="${hm(`input_datetime.${p}_${g}_spegne`)}">
+          <button type="button" class="fk-sw${on ? " on" : ""}" data-pgiorno="input_boolean.${p}_${g}" aria-label="${FIR_NOMI[i]}"><span></span></button></div>`; }).join("")}
+        <div class="fks-nota">Accende la presa all'ora scritta; la stacca all'ora di spegnimento solo quando la stufa è fredda.</div></div>`;
+    }
+    const tOn = this._timerOn();
+    this._body.innerHTML = `
+      <div class="fk-top">
+        <div class="fk-titolo"><div class="fk-nome">${fhEsc(c.name)}</div>
+          <div class="fk-modo" style="color:${viva ? "#ff8a4c" : "#93a1b0"};--fh-giorno:${viva ? "#b3400e" : "#4b5563"}"><ha-icon icon="mdi:fire"></ha-icon>${fhEsc(st.t)}</div></div>
+        <div class="fk-comandi">
+          ${presa ? `<button type="button" class="fk-presa${presaOn ? " on" : ""}" data-fpresa title="${presaOn ? "Stacca la corrente" : "Dai corrente"}"><ha-icon icon="mdi:power-plug${presaOn ? "" : "-off"}"></ha-icon></button>` : ""}
+          ${c.comando ? `<button type="button" class="fk-power${(brucia || acc) ? " on" : ""}" data-fpower ${presaOn ? "" : "disabled"} title="Accendi o spegni"><ha-icon icon="mdi:power"></ha-icon></button>` : ""}
+        </div>
+      </div>
+      ${!presaOn ? `<div class="fk-staccato"><ha-icon icon="mdi:power-plug-off"></ha-icon>Corrente staccata &mdash; la stufa non riceve comandi.</div>` : ""}
+      <div class="fks-dialrow fir-dialrow">
+        <span></span>
+        <div class="fks-dial${viva ? " on" : ""}"><svg viewBox="0 0 200 200">${spicchi}</svg>
+          <div class="fks-mezzo">${fiammaGrande}<b>${temp != null ? f1(temp) : "--"}<i>°</i></b><span>in camera</span></div></div>
+        <span></span>
+      </div>
+      <div class="fks-stato${viva ? " on" : ""}">${fhEsc(st.t)}${st.w != null && presaOn ? ` · ${Math.round(st.w)} W` : ""}</div>
+      <div class="fir-coppie">
+        <div class="fir-coppia"><div class="fks-lab">Fiamma</div><div class="fir-due">${tasto("fiamma_giu", "mdi:minus", "Fiamma −")}${tasto("fiamma_su", "mdi:plus", "Fiamma +")}</div></div>
+        <div class="fir-coppia"><div class="fks-lab">Temperatura</div><div class="fir-due">${tasto("temp_giu", "mdi:minus", "Temp −")}${tasto("temp_su", "mdi:plus", "Temp +")}</div></div>
+      </div>
+      ${c.cmd.modo ? `<button type="button" class="fir-t fir-modo" data-ir="modo" ${presaOn ? "" : "disabled"}><ha-icon icon="mdi:sync"></ha-icon><span>Modalità</span></button>` : ""}
+      <div class="fks-nota fir-onesta">La stufa non dice a che livello è: ogni tocco = un passo.</div>
+      <div class="fks-tasti">
+        <button type="button" class="fks-tb${tOn ? " on" : ""}${ap.timer ? " aperto" : ""}" data-fstog="timer"><ha-icon icon="mdi:timer-outline"></ha-icon>${tOn && this._tOra ? "si spegne alle " + fhEsc(this._tOra) : "Timer"}</button>
+        ${p ? `<button type="button" class="fks-tb${ap.prog ? " aperto" : ""}" data-fstog="prog"><ha-icon icon="mdi:calendar-clock"></ha-icon>Programma</button>` : ""}
+      </div>
+      ${ap.timer ? `<div class="fks-pannello" style="--fk-c:#ff8a4c;--fk-g:#b3400e"><div class="fks-tgrid">${[[30, "30 min"], [60, "1 ora"], [120, "2 ore"], [180, "3 ore"]].map(([m, t]) =>
+          `<button type="button" class="fk-rb txt" data-ftimer="${m}">${t}</button>`).join("")}${tOn ? `<button type="button" class="fk-rb txt" data-ftann>Annulla</button>` : ""}</div>
+        <div class="fks-nota">All'ora scelta manda lo spegnimento, solo se la stufa risulta accesa. La presa resta accesa.</div></div>` : ""}
+      ${p ? `<div class="fks-nota">${fhEsc(progRiga)}</div>` : ""}
+      ${progPan}
+      <div class="fks-fondo"></div>`;
+    this._collega(st, presaOn);
+  }
+
+  _confirm(testo, si) {
+    this.querySelectorAll(".fk-scrim.fk-conf").forEach(x => x.remove());
+    const ov = document.createElement("div"); ov.className = "fk-scrim fk-conf";
+    ov.innerHTML = `<div class="fk-confirm"><div class="fk-confirm-txt">${fhEsc(testo)}</div><div class="fk-confirm-row">
+      <button type="button" class="fk-cbtn" data-no>Annulla</button><button type="button" class="fk-cbtn warn" data-si>Conferma</button></div></div>`;
+    this.appendChild(ov);
+    const via = () => ov.remove();
+    ov.querySelector("[data-no]").onclick = via; ov.querySelector("[data-si]").onclick = () => { via(); si(); };
+    ov.onclick = e => { if (e.target === ov) via(); };
+  }
+
+  _collega(st, presaOn) {
+    const c = this._cfg, q = s => this._body.querySelector(s);
+    this._body.querySelectorAll("[data-ir]").forEach(b => b.addEventListener("click", () => {
+      const cmd = c.cmd[b.dataset.ir]; if (!cmd || !presaOn) return;
+      fhVibra(10);
+      this._hass.callService("remote", "send_command", { entity_id: c.remote, device: c.device, command: cmd });
+      b.classList.remove("mandato"); void b.offsetWidth; b.classList.add("mandato");
+      const sp = b.querySelector("span"), prima = sp ? sp.textContent : "";
+      if (sp) sp.textContent = "Mandato ✓";
+      clearTimeout(b._t); b._t = setTimeout(() => { b.classList.remove("mandato"); if (sp) sp.textContent = prima; }, 1300);
+    }));
+    const bp = q("[data-fpower]");
+    if (bp) bp.addEventListener("click", () => {
+      const s = this._s(c.stato), accesa = st.k === "brucia" || st.k === "accende";
+      const da = s && s.last_changed ? (Date.now() - Date.parse(s.last_changed)) / 1000 : 9999;
+      const fai = () => { fhVibra(15); this._hass.callService("script", "turn_on", { entity_id: c.comando }); };
+      if (da < 180) this._confirm(`Attenzione: la stufa è stata ${s && s.state === "on" ? "accesa" : "spenta"} ${da < 60 ? Math.max(1, Math.round(da)) + " secondi" : Math.round(da / 60) + " min"} fa. Accesa e spenta di fila la stufa riparte da capo. Aspetta almeno 3 minuti. Mandare lo stesso il tasto?`, fai);
+      else this._confirm(`${accesa ? "Spegnere" : "Accendere"} la stufa? (il telecomando ha un tasto solo: accende se è spenta, spegne se è accesa)`, fai);
+    });
+    const bs = q("[data-fpresa]");
+    if (bs) bs.addEventListener("click", () => {
+      const on = this._s(c.presa).state === "on";
+      const fai = () => { fhVibra(25); this._hass.callService(c.presa.split(".")[0], on ? "turn_off" : "turn_on", { entity_id: c.presa }); };
+      if (on && st.k !== "spenta") this._confirm("La stufa non è fredda: staccare la corrente a una stufa a pellet accesa o calda è da evitare. Spegnila e aspetta che si raffreddi. Staccare lo stesso?", fai);
+      else this._confirm(on ? "Staccare la corrente della stufa?" : "Dare corrente alla stufa?", fai);
+    });
+    this._body.querySelectorAll("[data-fstog]").forEach(b => b.addEventListener("click", () => {
+      fhVibra(6); this._apri[b.dataset.fstog] = !this._apri[b.dataset.fstog]; this._imp = null; this._render();
+    }));
+    this._body.querySelectorAll("[data-ftimer]").forEach(b => b.addEventListener("click", async () => {
+      fhVibra(); const d = new Date(Date.now() + Number(b.dataset.ftimer) * 60000);
+      const ora = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+      b.disabled = true; b.textContent = "...";
+      try {
+        await this._hass.callApi("post", "config/automation/config/" + this._timerId(), {
+          id: this._timerId(), alias: "Faber Home — spegni " + c.name + " (una volta)",
+          description: "Creato da Faber Home (stufa a infrarossi). Ordine singolo: se la stufa risulta accesa manda il tasto di spegnimento, poi si disattiva da solo. La presa resta accesa.",
+          mode: "single", triggers: [{ trigger: "time", at: ora + ":00" }],
+          conditions: c.stato ? [{ condition: "state", entity_id: c.stato, state: "on" }] : [],
+          actions: [{ action: "script.turn_on", target: { entity_id: c.comando } },
+            { action: "automation.turn_off", target: { entity_id: "{{ this.entity_id }}" }, data: { stop_actions: false } }],
+        });
+        this._tOra = ora;
+      } catch (e) { /* resta com'era */ }
+      this._imp = null; this._render();
+    }));
+    const ba = q("[data-ftann]");
+    if (ba) ba.addEventListener("click", async () => {
+      try { await this._hass.callApi("delete", "config/automation/config/" + this._timerId()); this._tOra = null; } catch (e) { /* niente */ }
+      this._imp = null; this._render();
+    });
+    this._body.querySelectorAll("[data-pora]").forEach(i => i.addEventListener("change", () => {
+      if (!i.value) return;
+      this._hass.callService("input_datetime", "set_datetime", { entity_id: i.dataset.pora, time: i.value.slice(0, 5) + ":00" });
+    }));
+    this._body.querySelectorAll("[data-pgiorno]").forEach(b => b.addEventListener("click", () => {
+      fhVibra(8); this._hass.callService("input_boolean", "toggle", { entity_id: b.dataset.pgiorno });
+    }));
+  }
+}
+customElements.define("faber-stufa-ir", FaberStufaIr);
+
+
 
 class FaberClimaEditor extends HTMLElement {
   setConfig(config) {
