@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.159.1";
+const FH_VERSION = "0.160.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -1308,7 +1308,7 @@ class FaberHome extends HTMLElement {
   _wireSwipe(main) {
     if (!main || main.__swipe) return;
     main.__swipe = true;
-    const scorrevoli = ".fh-chips,.fh-attriga,.fh-azriga,.fh-navbar,.fw-rvista,.frb-chips,.fh-stanzegrid,.fk-scrim,.fk-rscroll,.fk-rscroll2,[data-noswipe]";
+    const scorrevoli = ".fh-chips,.fh-attriga,.fh-azriga,.fh-navbar,.fw-rvista,.frb-chips,.fh-stanzegrid,.fk-scrim,.fk-rscroll,.fk-rscroll2,.mc-cl-scroll,[data-noswipe]";
     let x0 = 0, y0 = 0, t0 = 0, deciso = 0;  // 0 = non si sa, 1 = di lato, -1 = in giu
     main.addEventListener("touchstart", e => {
       if (e.touches.length !== 1) { deciso = -1; return; }
@@ -2348,6 +2348,11 @@ class FaberHome extends HTMLElement {
   // salvataggio: le pagine si spostano. Si tiene anche il nome.
   _vaiPagina(i) {
     fhVibra(8);
+    const pgVecchia = this._cfg.pages && this._cfg.pages[this._page];
+    if (pgVecchia && this._page !== i) {
+      if (pgVecchia.stanza) this._ultimaStanza = this._page;
+      if (!pgVecchia.nascosta || pgVecchia.stanza) this._paginaPrima = this._page;
+    }
     this._page = i;
     const pg = this._cfg.pages[i];
     this._pageId = pg ? pg.id : null;
@@ -2765,6 +2770,46 @@ class FaberHome extends HTMLElement {
     return Math.max(1, Math.min(cap, colAuto));
   }
 
+  // Quando sei in una pagina clima (Clima Sala, Clima Camera, Clima casa...)
+  // trova la stanza da cui vieni cosi la X in alto ti riporta subito li.
+  _stanzaRitorno(page) {
+    if (!page || !page.nascosta || page.stanza) return null;
+    const eClima = String(page.id || "").toLowerCase().startsWith("clima")
+      || (page.rows || []).some(r => (r.cols || []).some(c => (c.cards || []).some(cd => cd && cd.type === "custom:faber-clima")));
+    if (!eClima) return null;
+    const pagine = (this._cfg && this._cfg.pages) || [];
+    let idx = -1;
+    if (Array.isArray(page.barra)) {
+      for (const id of page.barra) {
+        const j = pagine.findIndex(p => p && p.id === id && p.stanza);
+        if (j >= 0 && j !== this._page) { idx = j; break; }
+      }
+    }
+    if (idx < 0 && this._ultimaStanza != null && this._ultimaStanza !== this._page && pagine[this._ultimaStanza]) {
+      idx = this._ultimaStanza;
+    }
+    if (idx < 0 && this._paginaPrima != null && this._paginaPrima !== this._page && pagine[this._paginaPrima]) {
+      idx = this._paginaPrima;
+    }
+    if (idx < 0 && this._page !== 0 && pagine[0]) idx = 0;
+    if (idx < 0) return null;
+    return { i: idx, titolo: (pagine[idx].title || "Stanza").trim() };
+  }
+
+  _barraClimaEl(page, rit) {
+    const bar = document.createElement("div");
+    bar.className = "fh-clbar";
+    bar.innerHTML = `<div class="fh-clbar-t" data-torna>
+        <b>${fhEsc((page.title || "Clima").trim())}</b>
+        <small>&larr; Torna a ${fhEsc(rit.titolo)}</small>
+      </div>
+      <button type="button" class="fh-clx" data-torna aria-label="Chiudi e torna a ${fhEsc(rit.titolo)}"
+        title="Chiudi e torna a ${fhEsc(rit.titolo)}">&#10005;</button>`;
+    bar.querySelectorAll("[data-torna]").forEach(el =>
+      el.addEventListener("click", () => this._vaiPagina(rit.i)));
+    return bar;
+  }
+
   async _renderPage() {
     const main = this.querySelector("[data-main]");
     if (!main) return;
@@ -2777,6 +2822,10 @@ class FaberHome extends HTMLElement {
     main.classList.toggle("editing", !!this._edit);
 
     if (this._edit) main.appendChild(this._editBarEl());
+    if (!this._edit && page) {
+      const rit = this._stanzaRitorno(page);
+      if (rit) main.appendChild(this._barraClimaEl(page, rit));
+    }
 
     // La fascia del consumo sta SOPRA le card, non fra le card: e la prima
     // cosa che si vede entrando nella stanza, e non deve dipendere da come
@@ -7289,6 +7338,7 @@ const FH_CSS = `
     background:rgba(15,23,42,.05)!important;
     border-color:rgba(15,23,42,.14)!important;
   }
+  .fh-app.vetro.chiaro .mc-x-pin .mc-x{background:#fbfaf7!important;border-color:rgba(15,23,42,.18)!important}
   .fh-app.vetro.chiaro .csc-erow{border-bottom-color:rgba(15,23,42,.12)!important}
   /* Dentro quei fogli le righe e le linguette sono bianco trasparente, e su
      un foglio schiarito sparivano insieme al testo che ci sta sopra. */
@@ -7408,6 +7458,21 @@ const FH_CSS = `
   .fh-prnota{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;
     color:var(--fh-muted,#93a1b0)}
   .fh-cardwrap{display:block}
+  .fh-clbar{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:8px 10px 8px 14px;border-radius:16px;
+    background:var(--fh-panel,rgba(255,255,255,.07));border:1px solid var(--fh-stroke,rgba(255,255,255,.12));
+    color:var(--fh-ink,#eaf1f8)}
+  .fh-clbar-t{min-width:0;cursor:pointer;flex:1}
+  .fh-clbar-t b{display:block;font-size:14.5px;font-weight:850;line-height:1.2;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fh-clbar-t small{display:block;font-size:11px;font-weight:700;opacity:.68;margin-top:2px}
+  .fh-clx{width:34px;height:34px;border-radius:50%;flex:0 0 auto;cursor:pointer;position:relative;
+    display:inline-flex;align-items:center;justify-content:center;font:inherit;font-size:15px;font-weight:800;line-height:1;
+    border:1px solid var(--fh-stroke,rgba(255,255,255,.16));background:rgba(255,255,255,.08);color:inherit}
+  .fh-clx::before{content:"";position:absolute;inset:-6px;border-radius:50%}
+  .fh-app.chiaro .fh-clbar{background:var(--fh-card-bg,rgba(255,255,255,.72));
+    border-color:var(--fh-card-border,rgba(15,23,42,.12));color:#12161c}
+  .fh-app.chiaro .fh-clx{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#12161c}
   .fh-cardfail{padding:14px;border-radius:16px;font-size:12.5px;color:var(--fh-muted,#93a1b0);
     border:1px dashed var(--fh-stroke,rgba(255,255,255,.16));background:var(--fh-panel,rgba(255,255,255,.04))}
   .fh-empty{margin:auto;text-align:center;color:var(--fh-muted,#93a1b0);display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 20px}
