@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.169.0";
+const FH_VERSION = "0.170.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13547,6 +13547,12 @@ class FaberClima extends HTMLElement {
     const f1 = v => (Math.round(Number(v) * 10) / 10).toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     const hm = t => { const d = t ? new Date(t) : null; return d && !isNaN(d) ? d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : ""; };
     const voluta = x.obiettivo, sala = x.ora;
+    // Animazioni solo mentre brucia davvero. Il ritardo NEGATIVO calcolato
+    // dall'orologio fa ripartire ogni animazione dal punto giusto dopo un
+    // ridisegno (la card si rifà a ogni cambio dei watt): niente salti.
+    const brucia = x.acceso && accesa && (x.watt == null || x.watt > 25);
+    const adesso = Date.now();
+    const fase = (ms, extra) => `animation-delay:-${((adesso % ms) / 1000 + (extra || 0)).toFixed(2)}s`;
     const manca = voluta != null && sala != null ? Number(voluta) - Number(sala) : null;
 
     // Riga di stato, una sola e corta.
@@ -13568,22 +13574,31 @@ class FaberClima extends HTMLElement {
     const spicchi = [0, 1, 2, 3, 4].map(i => {
       const a0 = 225 + i * (seg + gap);
       const on = accesa && pv != null && i < pv;
-      return `<path d="${arco(a0, a0 + seg)}" class="fks-seg${on ? " on" : ""}" style="${on ? `stroke:${FUOCO[i]}` : ""}"/>`;
+      return `<path d="${arco(a0, a0 + seg)}" class="fks-seg${on ? " on" : ""}${on && brucia ? " vivo" : ""}" style="${on ? `stroke:${FUOCO[i]};${fase(3200, i * 0.5)}` : ""}"/>`;
     }).join("");
 
     // Fiamme che crescono (potenza) e tacche che crescono (ventola).
     const FIAMMA = "M12 2c.8 3.2-.6 5-2.4 6.8C7.8 10.6 6 12.6 6 15.6a6 6 0 0 0 12 0c0-2.8-1.6-4.6-2.8-5.8.1 1.6-.6 2.9-1.8 3.4.7-3.6-.2-7.6-1.4-11.2z";
+    const CUORE = "M12 11c.5 1.8-.4 2.8-1.3 3.8-.6.7-1 1.4-1 2.3a2.3 2.3 0 0 0 4.6 0c0-1.4-.8-2.2-1.2-2.8 0 .8-.3 1.3-.8 1.5.3-1.6-.1-3.3-.3-4.8z";
     const fiamme = [1, 2, 3, 4, 5].map(n => {
       const on = pv != null && n <= pv, sel = n === pv, px = 16 + n * 4;
-      return `<button type="button" class="fks-fl${on ? " on" : ""}${sel ? " sel" : ""}${auto && sel ? " auto" : ""}" data-rpot="${n}" aria-label="Potenza ${n}">
-        <svg viewBox="0 0 24 24" style="width:${px}px;height:${px}px"><path d="${FIAMMA}"/></svg><small>${n}</small></button>`;
+      const vivo = on && brucia;
+      return `<button type="button" class="fks-fl${on ? " on" : ""}${sel ? " sel" : ""}${auto && sel ? " auto" : ""}${vivo ? " vivo" : ""}" data-rpot="${n}" aria-label="Potenza ${n}">
+        <svg viewBox="0 0 24 24" style="width:${px}px;height:${px}px"><g class="fks-fg" style="${vivo ? fase(1300, n * 0.37) : ""}"><path d="${FIAMMA}"/><path class="fks-cuore" d="${CUORE}" style="${vivo ? fase(900, n * 0.23) : ""}"/></g></svg><small>${n}</small></button>`;
     }).join("");
     const vNum = vv === "Auto" ? null : Number(vv);
     const venVera = eco && vNum ? Math.min(vNum, 2) : vNum;
+    // Ventola: un'elica vera per livello; gira solo quella scelta, alla sua
+    // velocità (1 lenta … 5 veloce; in Eco al massimo come la 2), a stufa accesa.
+    const PALA = "M12 12c-.6-2.6-.2-6.2 2.2-7.6 1.9-1.1 3.6.6 2.7 2.6-.8 1.9-2.9 3.9-4.9 5z";
+    const elica = st => `<svg viewBox="0 0 24 24" class="fks-elica"><g class="fks-pale" style="${st || ""}">${[0, 90, 180, 270].map(a =>
+      `<path d="${PALA}" transform="rotate(${a} 12 12)"/>`).join("")}</g><circle cx="12" cy="12" r="2"/></svg>`;
+    const DUR = [2.4, 1.6, 1.1, 0.75, 0.5];
+    const gira = lv => `--fks-dur:${DUR[lv - 1]}s;${fase(Math.round(DUR[lv - 1] * 1000))}`;
     const tacche = [1, 2, 3, 4, 5].map(n => {
       const on = venVera != null && n <= venVera, sel = String(n) === vv;
-      return `<button type="button" class="fks-vb${on ? " on" : ""}${sel ? " sel" : ""}${auto && sel ? " auto" : ""}" data-rven="${n}" aria-label="Ventola ${n}">
-        <i style="height:${6 + n * 5}px"></i><small>${n}</small></button>`;
+      const lv = eco ? Math.min(n, 2) : n;
+      return `<button type="button" class="fks-vb${on ? " on" : ""}${sel ? " sel" : ""}${auto && sel ? " auto" : ""}${sel && brucia ? " gira" : ""}" data-rven="${n}" aria-label="Ventola ${n}">${elica(sel && brucia ? gira(lv) : "")}<small>${n}</small></button>`;
     }).join("");
     const ICO = { Manuale: "mdi:hand-back-right-outline", Auto: "mdi:thermostat-auto", Eco: "mdi:leaf" };
     const modi = mod ? (mod.attributes.options || []) : [];
@@ -13677,7 +13692,7 @@ class FaberClima extends HTMLElement {
       ${pot ? `<div class="fks-blocco"><div class="fks-lab">Fiamma ${badge}${auto ? "<em>la sceglie la casa</em>" : ""}</div>
         <div class="fks-fiamme">${fiamme}</div></div>` : ""}
       ${ven ? `<div class="fks-blocco"><div class="fks-lab">Ventola ${badge}${auto ? "<em>la sceglie la casa</em>" : eco ? "<em>in Eco al massimo 2</em>" : ""}</div>
-        <div class="fks-venti">${tacche}<button type="button" class="fks-vauto${vv === "Auto" ? " sel" : ""}" data-rven="Auto">Auto</button></div></div>` : ""}
+        <div class="fks-venti">${tacche}<button type="button" class="fks-vauto${vv === "Auto" ? " sel" : ""}${vv === "Auto" && brucia ? " gira" : ""}" data-rven="Auto">${elica(vv === "Auto" && brucia ? gira(eco ? 2 : 3) : "")}<small>Auto</small></button></div></div>` : ""}
 
       <div class="fks-tasti">
         <button type="button" class="fks-tb${tAtt ? " on" : ""}${ap.timer ? " aperto" : ""}" data-stog="timer"><ha-icon icon="mdi:timer-outline"></ha-icon>${fhEsc(timerTesto)}</button>
@@ -14102,12 +14117,28 @@ const FK_CSS = `
   .fks-fl small,.fks-vb small{font-size:10.5px;font-weight:800;opacity:.7}
   .fks-fl.on{color:#ff8a4c}
   .fks-fl.on svg{opacity:1}
-  .fks-vb i{display:block;width:12px;border-radius:3px;background:currentColor;opacity:.35}
+  .fks-elica{width:24px;height:24px;fill:currentColor;opacity:.45}
+  .fks-vb.on .fks-elica,.fks-vauto.sel .fks-elica{opacity:1}
   .fks-vb.on{color:#4fb6f7}
-  .fks-vb.on i{opacity:1}
+  .fks-pale{transform-box:view-box;transform-origin:12px 12px}
+  .fks-vb.gira .fks-pale,.fks-vauto.gira .fks-pale{animation-name:fks-gira;animation-duration:var(--fks-dur,1.2s);animation-timing-function:linear;animation-iteration-count:infinite}
+  @keyframes fks-gira{to{transform:rotate(360deg)}}
+  .fks-fg{transform-box:fill-box;transform-origin:50% 100%}
+  .fks-fl.vivo .fks-fg{animation-name:fks-flick;animation-duration:1.3s;animation-timing-function:ease-in-out;animation-iteration-count:infinite}
+  .fks-cuore{fill:#ffd23f;opacity:0}
+  .fks-fl.on .fks-cuore{opacity:.7}
+  .fks-fl.vivo .fks-cuore{animation-name:fks-cuore;animation-duration:.9s;animation-timing-function:ease-in-out;animation-iteration-count:infinite}
+  @keyframes fks-flick{0%,100%{transform:scale(1,1) rotate(0)}25%{transform:scale(1.04,1.1) rotate(-3deg)}
+    50%{transform:scale(.97,.95) rotate(2deg)}75%{transform:scale(1.03,1.06) rotate(-1deg)}}
+  @keyframes fks-cuore{0%,100%{opacity:.85}50%{opacity:.35}}
+  .fks-seg.vivo{animation-name:fks-brace;animation-duration:3.2s;animation-timing-function:ease-in-out;animation-iteration-count:infinite}
+  @keyframes fks-brace{0%,100%{opacity:1}50%{opacity:.78}}
+  @media (prefers-reduced-motion:reduce){
+    .fks-vb.gira .fks-pale,.fks-vauto.gira .fks-pale,.fks-fl.vivo .fks-fg,.fks-fl.vivo .fks-cuore,.fks-seg.vivo{animation:none}}
   .fks-fl.sel,.fks-vb.sel,.fks-vauto.sel{border-color:color-mix(in srgb,currentColor 60%,transparent);background:color-mix(in srgb,currentColor 14%,transparent)}
   .fks-fl.sel.auto,.fks-vb.sel.auto{border-style:dashed}
-  .fks-vauto{justify-content:center;font-size:12.5px;font-weight:800}
+  .fks-vauto{justify-content:flex-end;font-size:12.5px;font-weight:800}
+  .fks-vauto small{font-size:11px;font-weight:800}
   .fks-vauto.sel{color:#4fb6f7}
   .fks-tasti{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .fks-tb{display:flex;align-items:center;justify-content:center;gap:7px;padding:12px 8px;border-radius:14px;cursor:pointer;font:inherit;
