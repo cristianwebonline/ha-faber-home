@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.165.0";
+const FH_VERSION = "0.166.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -2979,6 +2979,10 @@ class FaberHome extends HTMLElement {
           // resta sempre visibile, senno non si potrebbe ne spostare ne cancellare.
           if (!this._edit && cardCfg && cardCfg.fh_se) slot.dataset.fhSe = cardCfg.fh_se;
           if (cardCfg && cardCfg.type === "custom:mini-card") slot.classList.add("tessera");
+          // Tessera di un clima o di una stufa: da accesa va in testa alla riga.
+          if (!this._edit && cardCfg && cardCfg.type === "custom:mini-card" && (cardCfg.climate || cardCfg.stato)) {
+            slot.dataset.fhClima = cardCfg.climate || cardCfg.stato;
+          }
           // Smontando il gruppo la larghezza della colonna deve passare alle
           // CARD, che diventano loro gli elementi della griglia. Senza questo
           // una card larga due colonne si ritrovava stretta in una sola: era
@@ -3021,10 +3025,157 @@ class FaberHome extends HTMLElement {
       });
       rowEl.appendChild(inner);
       main.appendChild(rowEl);
+      // Pagina Casa: subito sotto la prima riga (le persone) i clima e le
+      // stufe accesi adesso. Si riempie e si svuota da sola (_aggClimaInCima).
+      if (ri === 0 && this._page === 0 && !this._edit) {
+        const acc = document.createElement("div");
+        acc.className = "fh-accesi";
+        acc.style.display = "none";
+        main.appendChild(acc);
+      }
     });
     if (this._edit) main.appendChild(this._addRowEl());
+    this._firmaAccesi = null;
+    this._aggClimaInCima();
     this._aggiornaCondizionate();
     this._misuraQuadre();
+  }
+
+  // ------------------------------------------ clima e stufe accesi in cima
+  // Cristian 08/12/26: «quando la stufa o il clima e acceso, la scheda deve
+  // comparire tra le prime card». Fonte: le tessere Mini Card delle stanze con
+  // climate (o stato, la stufa camera a infrarossi). Acceso = per la stufa con
+  // "regola" lo switch che la comanda (switch.pellet), per un clima il modo
+  // diverso da spento, per "stato" lo stato on; sempre con la presa accesa.
+  _climiDelleStanze() {
+    const out = [], visti = new Set();
+    (this._cfg.pages || []).forEach((pg, i) => {
+      if (!pg || !pg.stanza) return;
+      (pg.rows || []).forEach(r => (r.cols || []).forEach(c => (c.cards || []).forEach(cd => {
+        if (!cd || cd.type !== "custom:mini-card" || !(cd.climate || cd.stato)) return;
+        const k = cd.climate || cd.stato;
+        if (visti.has(k)) return;
+        visti.add(k);
+        out.push({ cd, i, k });
+      })));
+    });
+    return out;
+  }
+
+  _regolaDi(climate) {
+    let r = null;
+    (this._cfg.pages || []).forEach(pg => (pg.rows || []).forEach(row => (row.cols || []).forEach(c => (c.cards || []).forEach(cd => {
+      if (!r && cd && cd.type === "custom:faber-clima" && cd.climate === climate && cd.regola) r = cd.regola;
+    }))));
+    return r;
+  }
+
+  _climaAcceso(cd) {
+    const h = this._hass;
+    if (!h) return false;
+    if (cd.fh_se && !this._seAttiva(cd)) return false;
+    if (cd.climate) {
+      const reg = this._regolaDi(cd.climate);
+      if (reg && reg.acceso) { const a = h.states[reg.acceso]; return !!a && a.state === "on"; }
+      const st = h.states[cd.climate];
+      return !!st && !["off", "unavailable", "unknown"].includes(st.state);
+    }
+    const st = h.states[cd.stato];
+    return !!st && st.state === "on";
+  }
+
+  _climaBreve(cd) {
+    const h = this._hass, v = id => (id && h.states[id] ? h.states[id].state : null);
+    const n = x => { const f = Number(x); return isFinite(f) ? (Math.round(f * 10) / 10).toLocaleString("it-IT") : null; };
+    const st = cd.climate ? h.states[cd.climate] : null;
+    const stanza = n(v(cd.temp)) || (st && n(st.attributes.current_temperature));
+    const parti = [];
+    const reg = cd.climate ? this._regolaDi(cd.climate) : null;
+    if (reg) {
+      const p = n(v(reg.potenza)), ve = v(reg.ventola), m = v(reg.modo);
+      if (m) parti.push(m);
+      if (p) parti.push("P" + p);
+      if (ve) parti.push("V" + (ve === "Auto" ? "auto" : (m === "Eco" ? String(Math.min(Number(ve) || 2, 2)) : ve)));
+    } else if (st) {
+      const mm = FK_MODI[st.state];
+      parti.push(mm ? mm.t : st.state);
+      if (st.attributes.temperature != null) parti.push(n(st.attributes.temperature) + "°");
+    } else parti.push("Accesa");
+    if (stanza) parti.push("stanza " + stanza + "°");
+    const w = n(v(cd.power));
+    if (w && Number(v(cd.power)) > 0 && !reg) parti.push(Math.round(Number(v(cd.power))) + " W");
+    return parti.join(" · ");
+  }
+
+  _aggClimaInCima() {
+    if (!this._hass || !this._cfg || !this._cfg.pages || this._edit) return;
+    const lista = this._climiDelleStanze();
+    const accesi = lista.filter(x => this._climaAcceso(x.cd));
+    const chiavi = new Set(accesi.map(x => x.k));
+    // Stanza: le tessere accese vanno in testa alla loro riga (ordine CSS,
+    // niente ridisegno: lo scorrimento resta dov'e).
+    this.querySelectorAll("[data-fh-clima]").forEach(sl => {
+      const on = chiavi.has(sl.dataset.fhClima);
+      sl.style.order = on ? "-1" : "";
+      sl.classList.toggle("fh-clima-on", on);
+    });
+    // Casa: la striscia.
+    const box = this.querySelector(".fh-accesi");
+    if (!box) return;
+    const righe = accesi.map(x => {
+      const stanza = ((this._cfg.pages[x.i] || {}).title || "").trim();
+      return { x, t: (stanza ? stanza + " · " : "") + this._climaBreve(x.cd) };
+    });
+    const firma = righe.map(r => r.x.k + "=" + r.t).join("|");
+    if (firma === this._firmaAccesi) return;
+    this._firmaAccesi = firma;
+    box.style.display = righe.length ? "" : "none";
+    if (!righe.length) { box.innerHTML = ""; return; }
+    const caldo = cd => {
+      const st = cd.climate ? this._hass.states[cd.climate] : null;
+      return !st || st.state === "heat" || /stufa/i.test(cd.name || "");
+    };
+    box.innerHTML = `<div class="fh-accesi-t">Acceso adesso</div><div class="fh-accesi-g">${righe.map(({ x, t }) => {
+      const c = caldo(x.cd);
+      return `<button type="button" class="fh-acc${c ? " caldo" : " fresco"}" data-acc="${fhEsc(x.k)}">
+        <ha-icon icon="${c ? "mdi:fire" : "mdi:snowflake"}"></ha-icon>
+        <span><b>${fhEsc(x.cd.name || x.k)}</b><small>${fhEsc(t)}</small></span>
+        <ha-icon class="fh-acc-ch" icon="mdi:chevron-right"></ha-icon></button>`;
+    }).join("")}</div>`;
+    box.querySelectorAll("[data-acc]").forEach(b => b.addEventListener("click", () => {
+      const x = accesi.find(y => y.k === b.dataset.acc);
+      if (x) this._vaiAlClima(x);
+    }));
+  }
+
+  // Dalla striscia alla card dell'apparecchio: la pagina con meno card che
+  // ha la sua faber-clima (o la pulsantiera della sua presa); se non c'e, la
+  // stanza della tessera. Poi si scorre fin li e la card si illumina.
+  _vaiAlClima(x) {
+    fhVibra(10);
+    const cd = x.cd;
+    let meglio = null;
+    (this._cfg.pages || []).forEach((pg, i) => {
+      let n = 0, ok = false;
+      (pg.rows || []).forEach(r => (r.cols || []).forEach(c => (c.cards || []).forEach(k => {
+        n++;
+        if (!k) return;
+        if (cd.climate && k.type === "custom:faber-clima" && k.climate === cd.climate) ok = true;
+        if (!cd.climate && k.type === "custom:faber-pulsantiera" && cd.fh_se && k.presa === cd.fh_se) ok = true;
+      })));
+      if (ok && (!meglio || n < meglio.n)) meglio = { i, n };
+    });
+    const dove = meglio ? meglio.i : x.i;
+    const trova = () => [...this._cardEls.values()].find(el => el && el.isConnected && el.getClientRects().length && el._cfg && (
+      (cd.climate && el._cfg.climate === cd.climate) || (!cd.climate && cd.fh_se && el._cfg.presa === cd.fh_se)));
+    const scorri = () => {
+      const el = trova();
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.classList.remove("fh-trovata"); void el.offsetWidth; el.classList.add("fh-trovata");
+      setTimeout(() => el.classList.remove("fh-trovata"), 1800);
+    };
+    if (this._page !== dove) { this._vaiPagina(dove); setTimeout(scorri, 450); } else scorri();
   }
 
   // Si nasconde l'alloggiamento e non solo la card, senno nella griglia resta
@@ -6275,6 +6426,7 @@ class FaberHome extends HTMLElement {
       if (app) app.style.background = this._pageBackground();
     }
     this._aggiornaCondizionate();
+    this._aggClimaInCima();
     this._updateChips();
     this._aggiornaConsumo();
     this._aggiornaAttenzione();
@@ -7539,6 +7691,28 @@ const FH_CSS = `
   .fh-app.chiaro .fh-clbar{background:var(--fh-card-bg,rgba(255,255,255,.72));
     border-color:var(--fh-card-border,rgba(15,23,42,.12));color:#12161c}
   .fh-app.chiaro .fh-clx{background:rgba(15,23,42,.06);border-color:rgba(15,23,42,.16);color:#12161c}
+  .fh-accesi{display:flex;flex-direction:column;gap:7px;margin:2px 0 4px}
+  .fh-accesi-t{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.09em;
+    color:var(--fh-muted,#93a1b0);padding-left:4px}
+  .fh-accesi-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,250px),1fr));gap:8px}
+  .fh-acc{display:flex;align-items:center;gap:11px;min-width:0;padding:11px 12px;border-radius:18px;cursor:pointer;
+    font:inherit;text-align:left;color:var(--fh-ink,#eaf1f8);
+    background:var(--fh-card-bg,rgba(255,255,255,.07));border:1px solid var(--fh-card-border,rgba(255,255,255,.12));
+    backdrop-filter:blur(var(--fh-card-blur,16px));-webkit-backdrop-filter:blur(var(--fh-card-blur,16px))}
+  .fh-acc>ha-icon:first-child{--mdc-icon-size:21px;flex:0 0 auto;width:38px;height:38px;border-radius:12px;
+    display:inline-flex;align-items:center;justify-content:center}
+  .fh-acc.caldo>ha-icon:first-child{color:#ff8a4c;background:rgba(255,138,76,.16)}
+  .fh-acc.fresco>ha-icon:first-child{color:#4fc3f7;background:rgba(79,195,247,.16)}
+  .fh-acc.caldo{border-color:rgba(255,138,76,.45)}
+  .fh-acc.fresco{border-color:rgba(79,195,247,.45)}
+  .fh-acc span{flex:1;min-width:0}
+  .fh-acc b{display:block;font-size:14px;font-weight:850;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fh-acc small{display:block;font-size:11.5px;font-weight:700;opacity:.72;margin-top:2px;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fh-acc-ch{--mdc-icon-size:20px;opacity:.5;flex:0 0 auto}
+  .fh-app.chiaro .fh-acc{color:#12161c}
+  .fh-app.chiaro .fh-acc.caldo>ha-icon:first-child{color:#b3400e}
+  .fh-app.chiaro .fh-acc.fresco>ha-icon:first-child{color:#0369a1}
   .fh-cardfail{padding:14px;border-radius:16px;font-size:12.5px;color:var(--fh-muted,#93a1b0);
     border:1px dashed var(--fh-stroke,rgba(255,255,255,.16));background:var(--fh-panel,rgba(255,255,255,.04))}
   .fh-empty{margin:auto;text-align:center;color:var(--fh-muted,#93a1b0);display:flex;flex-direction:column;align-items:center;gap:8px;padding:40px 20px}
