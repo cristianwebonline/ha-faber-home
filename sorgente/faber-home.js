@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.161.0";
+const FH_VERSION = "0.162.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -878,6 +878,15 @@ class FaberHome extends HTMLElement {
       };
       window.addEventListener("hashchange", this._ascoltoHash);
       window.addEventListener("location-changed", this._ascoltoHash);
+    }
+    // Un apparecchio che ha la SUA card Faber (oggi la stufa pellet della sala,
+    // faber-clima con "regola") non deve mai aprire la scheda di serie di HA:
+    // da qualunque punto del pannello (tessera della stanza, chip, consumi) si
+    // va alla pagina con la sua card. Cristian 08/12/26: «rimaniamo sullo
+    // stile Faber Home». In ascolto in "cattura", prima di HA.
+    if (!this._ascoltoInfo) {
+      this._ascoltoInfo = e => this._infoVersoCard(e);
+      window.addEventListener("hass-more-info", this._ascoltoInfo, true);
     }
   }
   _fermaTutto() {
@@ -2346,6 +2355,43 @@ class FaberHome extends HTMLElement {
 
   // Il numero della pagina da solo non basta a ritrovarla dopo un
   // salvataggio: le pagine si spostano. Si tiene anche il nome.
+  // La card Faber che "possiede" un'entita: faber-clima con regola (stufa
+  // pellet). Fra le pagine che la contengono si sceglie quella con meno card
+  // (Clima Sala e non Clima casa), cosi si arriva dritti alla stufa.
+  _cardDiEntita(id) {
+    let meglio = null;
+    (this._cfg.pages || []).forEach((pg, i) => {
+      let n = 0, trovata = null;
+      (pg.rows || []).forEach(r => (r.cols || []).forEach(c => (c.cards || []).forEach(cd => {
+        n++;
+        if (trovata || !cd || cd.type !== "custom:faber-clima" || !cd.regola || !cd.climate) return;
+        const sue = [cd.climate, cd.presa, cd.power, cd.energy].concat(Object.values(cd.regola));
+        if (sue.includes(id)) trovata = cd;
+      })));
+      if (trovata && (!meglio || n < meglio.n)) meglio = { i, n, cd: trovata };
+    });
+    return meglio;
+  }
+
+  _infoVersoCard(e) {
+    const id = e && e.detail && e.detail.entityId;
+    if (!id || !this._cfg || !this._cfg.pages || this._tabletNome() || !this.isConnected) return;
+    const dove = this._cardDiEntita(id);
+    if (!dove) return;
+    e.stopImmediatePropagation();
+    // Un foglio Faber aperto (stanze, regola...) si chiude: la card sta sotto.
+    document.querySelectorAll(".fhf-scrim").forEach(x => x.remove());
+    const scorri = () => {
+      const el = [...(this._cardEls ? this._cardEls.values() : [])].find(x => x && x.isConnected && x.tagName === "FABER-CLIMA" && x._cfg && x._cfg.climate === dove.cd.climate && x.getClientRects().length);
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      el.classList.remove("fh-trovata"); void el.offsetWidth; el.classList.add("fh-trovata");
+      setTimeout(() => el.classList.remove("fh-trovata"), 1800);
+    };
+    if (this._page !== dove.i) { this._vaiPagina(dove.i); setTimeout(scorri, 450); }
+    else scorri();
+  }
+
   _vaiPagina(i) {
     fhVibra(8);
     const pgVecchia = this._cfg.pages && this._cfg.pages[this._page];
@@ -2423,6 +2469,10 @@ class FaberHome extends HTMLElement {
       window.removeEventListener("hashchange", this._ascoltoHash);
       window.removeEventListener("location-changed", this._ascoltoHash);
       this._ascoltoHash = null;
+    }
+    if (this._ascoltoInfo) {
+      window.removeEventListener("hass-more-info", this._ascoltoInfo, true);
+      this._ascoltoInfo = null;
     }
     // Uscendo dal pannello la barra torna come l'utente l'aveva.
     if (this._sidebarNascosta) {
@@ -7225,6 +7275,7 @@ const FH_CSS = `
   .fh-app.vetro.chiaro .fk-reg{background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.12)!important}
   .fh-app.vetro.chiaro .fk-rb:not(.sel){background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.16)!important}
   .fh-app.vetro.chiaro .fk-rb.sel{color:var(--fk-g)!important}
+  .fh-app.vetro.chiaro .fk-regstato.on b{color:var(--fk-g)!important}
 
   /* I FOGLI CHE SI APRONO, DI GIORNO.
      Hanno il fondo scuro scritto dentro di se ma prendono il testo dal tema
@@ -12420,7 +12471,7 @@ class FaberClima extends HTMLElement {
       c.energy, c.prezzo_kwh, c.storico_giorni, this._onceAttivo() ? this._onceOra + this._onceFra() : "",
       ["on", "off"].map(q => { const e = this._timerEntita(q); return e ? this._hass.states[e].state : ""; }).join(","),
       // Regolazioni della stufa (potenza, ventola, modo): stanno in aiutanti di HA, non nel clima.
-      c.regola ? JSON.stringify(c.regola) + ["potenza", "ventola", "modo", "acceso"].map(k => v(c.regola[k])).join(",") : ""].join("|");
+      c.regola ? JSON.stringify(c.regola) + ["potenza", "ventola", "modo", "acceso", "ultimo"].map(k => v(c.regola[k])).join(",") : ""].join("|");
   }
 
   _render() {
@@ -13276,6 +13327,10 @@ class FaberClima extends HTMLElement {
     const vv = ven ? ven.state : null;
     const mv = mod ? mod.state : null;
     const accesa = acc ? acc.state === "on" : true;
+    const ult = s(r.ultimo);
+    // "M-p3-f1" -> "Manuale/Auto P3, ventola 1"; "E-..." -> Eco. "spenta" = niente mandato da quando e spenta.
+    const um = ult && /^([ME])-p(\d)-f(\d)$/.exec(ult.state);
+    const ultimo = um ? `${um[1] === "E" ? "Eco" : "Manuale"}, potenza ${um[2]}, ventola ${um[3] === "6" ? "auto" : um[3]}` : "";
     const ICO = { Manuale: "mdi:hand-back-right-outline", Auto: "mdi:thermostat-auto", Eco: "mdi:leaf" };
     const modi = mod ? (mod.attributes.options || []) : [];
     const venti = ven ? (ven.attributes.options || []) : [];
@@ -13286,6 +13341,8 @@ class FaberClima extends HTMLElement {
     const tasto = (attr, val, sel, testo, icona) => `<button type="button" class="fk-rb${sel ? " sel" : ""}${icona || isNaN(Number(testo)) ? " txt" : ""}"
       ${attr}="${fhEsc(val)}">${icona ? `<ha-icon icon="${icona}"></ha-icon>` : ""}${fhEsc(testo)}</button>`;
     return `<div class="fk-reg" style="--fk-c:#ff8a4c;--fk-g:#b3400e">
+      ${acc ? `<div class="fk-regstato${accesa ? " on" : ""}"><span class="fk-regpunto"></span>
+        <b>${accesa ? "Stufa accesa" : "Stufa spenta"}</b>${ultimo ? `<small>ultimo comando: ${fhEsc(ultimo)}</small>` : ""}</div>` : ""}
       ${mod ? `<div class="fk-regr"><div class="fk-reglab">Modo</div>
         <div class="fk-regb" style="grid-template-columns:repeat(${modi.length},minmax(0,1fr))">
           ${modi.map(o => tasto("data-rmodo", o, o === mv, o, ICO[o] || "mdi:circle-outline")).join("")}</div></div>` : ""}
@@ -13525,6 +13582,15 @@ const FK_CSS = `
     background:color-mix(in srgb,var(--fk-c) 18%,transparent)}
   .fk-regb.auto .fk-rb.sel{border-style:dashed}
   .fk-regnota{font-size:11px;font-weight:700;opacity:.65;line-height:1.35}
+  .fk-regstato{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:12.5px}
+  .fk-regstato b{font-weight:900}
+  .fk-regstato small{flex-basis:100%;padding-left:16px;font-size:11px;font-weight:700;opacity:.65}
+  .fk-regpunto{width:8px;height:8px;border-radius:50%;background:var(--fh-c-muted,#93a1b0);flex:0 0 auto}
+  .fk-regstato.on .fk-regpunto{background:var(--fk-c);box-shadow:0 0 8px var(--fk-c)}
+  .fk-regstato.on b{color:var(--fk-c)}
+  /* Arrivati qui da un altro punto del pannello: la card si accende un attimo. */
+  faber-clima.fh-trovata .fk{animation:fk-trovata 1.6s ease-out}
+  @keyframes fk-trovata{0%,35%{box-shadow:0 0 0 3px #ff8a4c,0 0 26px rgba(255,138,76,.5)}100%{box-shadow:none}}
   .fk-centro{display:flex;align-items:center;gap:14px;padding:2px 0}
   /* Lo split disegnato: le onde d'aria scorrono solo quando e acceso. Prima
      erano tre trattini nudi, che spenti sembravano un disegno rotto. */
