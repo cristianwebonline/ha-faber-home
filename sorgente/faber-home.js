@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.173.0";
+const FH_VERSION = "0.173.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -125,13 +125,23 @@ function fhTitoloTema(fisso, scuro) {
 // scritto ma SPENTO. Dopo ogni scrittura si cerca l'automazione (per id
 // interno), la si accende e si controlla che sia accesa davvero.
 async function fhAttivaAuto(dammiHass, id) {
+  // HA ricarica l'automazione DOPO aver risposto alla scrittura, e la
+  // ricarica la rimette com'era (spenta): accenderla subito non basta.
+  // Si controlla per ~12 s e la si riaccende finché resta accesa due letture di fila.
   const trova = () => { const h = dammiHass(); return Object.keys(h.states).find(e => e.startsWith("automation.") && h.states[e].attributes.id === id) || null; };
-  let ent = null;
-  for (let i = 0; i < 30 && !ent; i++) { ent = trova(); if (!ent) await new Promise(r => setTimeout(r, 300)); }
-  if (!ent) return false;
-  if (dammiHass().states[ent].state !== "on") await dammiHass().callService("automation", "turn_on", { entity_id: ent });
-  for (let i = 0; i < 20; i++) { if (dammiHass().states[ent].state === "on") return true; await new Promise(r => setTimeout(r, 250)); }
-  return dammiHass().states[ent].state === "on";
+  await new Promise(r => setTimeout(r, 1200));
+  let accesaDiFila = 0;
+  for (let i = 0; i < 20; i++) {
+    const ent = trova();
+    const st = ent ? dammiHass().states[ent].state : null;
+    if (st === "on") { if (++accesaDiFila >= 2) return true; }
+    else {
+      accesaDiFila = 0;
+      if (st === "off") { try { await dammiHass().callService("automation", "turn_on", { entity_id: ent }); } catch (e) { /* si riprova */ } }
+    }
+    await new Promise(r => setTimeout(r, 600));
+  }
+  return false;
 }
 // Messaggio corto in basso, sopra a tutto: conferma o errore, mai silenzio.
 function fhToast(testo, errore) {
