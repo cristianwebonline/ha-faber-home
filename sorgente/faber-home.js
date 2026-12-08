@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.164.0";
+const FH_VERSION = "0.165.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13367,7 +13367,7 @@ class FaberClima extends HTMLElement {
     const modi = mod ? (mod.attributes.options || []) : [];
     const venti = ven ? (ven.attributes.options || []) : [];
     const nota = !accesa ? "Stufa spenta: le scelte partono da sole alla prossima accensione."
-      : mv === "Auto" ? "Auto: la potenza la sceglie la casa da quanto manca alla temperatura. Se tocchi una potenza torni in Manuale."
+      : mv === "Auto" ? "Auto: potenza e ventola le sceglie la casa da quanto manca alla temperatura voluta. Se tocchi una potenza o una ventola torni in Manuale con quella scelta."
       : mv === "Eco" ? "Eco: fiamma più dolce e ventola al massimo 2. Ogni scelta fa suonare la stufa."
       : "Ogni scelta arriva alla stufa dopo 2 secondi (suona il bip).";
     const tasto = (attr, val, sel, testo, icona) => `<button type="button" class="fk-rb${sel ? " sel" : ""}${icona || isNaN(Number(testo)) ? " txt" : ""}"
@@ -13384,8 +13384,8 @@ class FaberClima extends HTMLElement {
       ${pot ? `<div class="fk-regr"><div class="fk-reglab">Potenza fiamma${mv === "Auto" ? " &middot; la sceglie la casa" : ""}</div>
         <div class="fk-regb${mv === "Auto" ? " auto" : ""}" style="grid-template-columns:repeat(5,minmax(0,1fr))">
           ${[1, 2, 3, 4, 5].map(n => tasto("data-rpot", n, n === pv, String(n))).join("")}</div></div>` : ""}
-      ${ven ? `<div class="fk-regr"><div class="fk-reglab">Ventola${mv === "Eco" ? " &middot; in Eco al massimo 2" : ""}</div>
-        <div class="fk-regb" style="grid-template-columns:repeat(${venti.length},minmax(0,1fr))">
+      ${ven ? `<div class="fk-regr"><div class="fk-reglab">Ventola${mv === "Eco" ? " &middot; in Eco al massimo 2" : mv === "Auto" ? " &middot; la sceglie la casa" : ""}</div>
+        <div class="fk-regb${mv === "Auto" ? " auto" : ""}" style="grid-template-columns:repeat(${venti.length},minmax(0,1fr))">
           ${venti.map(o => tasto("data-rven", o, o === vv, o)).join("")}</div></div>` : ""}
       <div class="fk-regr"><div class="fk-reglab">Timer di spegnimento${this._onceAttivo() ? ` &middot; si spegne ${fhEsc(this._onceFra())} (alle ${fhEsc(this._onceOra)})` : ""}</div>
         <div class="fk-regb" style="grid-template-columns:repeat(5,minmax(0,1fr))">
@@ -13404,7 +13404,11 @@ class FaberClima extends HTMLElement {
       fhVibra(); sel(r.modo, b.dataset.rmodo);
     }));
     this._body.querySelectorAll("[data-rven]").forEach(b => b.addEventListener("click", () => {
-      fhVibra(); sel(r.ventola, b.dataset.rven);
+      fhVibra();
+      // Come la potenza: in Auto la ventola la sceglie la casa; chi la tocca
+      // vuole decidere lui, quindi si torna in Manuale con quella ventola.
+      if (mv === "Auto" && r.modo) sel(r.modo, "Manuale");
+      sel(r.ventola, b.dataset.rven);
     }));
     // Timer veloce, come nella tessera clima della Mini Card: spegne solo la
     // stufa (termostato in off -> switch.pellet off), la presa resta accesa
