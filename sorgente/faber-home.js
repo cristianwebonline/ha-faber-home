@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.170.0";
+const FH_VERSION = "0.171.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13581,7 +13581,8 @@ class FaberClima extends HTMLElement {
     const FIAMMA = "M12 2c.8 3.2-.6 5-2.4 6.8C7.8 10.6 6 12.6 6 15.6a6 6 0 0 0 12 0c0-2.8-1.6-4.6-2.8-5.8.1 1.6-.6 2.9-1.8 3.4.7-3.6-.2-7.6-1.4-11.2z";
     const CUORE = "M12 11c.5 1.8-.4 2.8-1.3 3.8-.6.7-1 1.4-1 2.3a2.3 2.3 0 0 0 4.6 0c0-1.4-.8-2.2-1.2-2.8 0 .8-.3 1.3-.8 1.5.3-1.6-.1-3.3-.3-4.8z";
     const fiamme = [1, 2, 3, 4, 5].map(n => {
-      const on = pv != null && n <= pv, sel = n === pv, px = 16 + n * 4;
+      // Cristian 08/12/26: accesa solo la fiamma scelta, le altre grigie e ferme.
+      const sel = n === pv, on = sel, px = 16 + n * 4 + (sel ? 6 : 0);
       const vivo = on && brucia;
       return `<button type="button" class="fks-fl${on ? " on" : ""}${sel ? " sel" : ""}${auto && sel ? " auto" : ""}${vivo ? " vivo" : ""}" data-rpot="${n}" aria-label="Potenza ${n}">
         <svg viewBox="0 0 24 24" style="width:${px}px;height:${px}px"><g class="fks-fg" style="${vivo ? fase(1300, n * 0.37) : ""}"><path d="${FIAMMA}"/><path class="fks-cuore" d="${CUORE}" style="${vivo ? fase(900, n * 0.23) : ""}"/></g></svg><small>${n}</small></button>`;
@@ -13590,13 +13591,19 @@ class FaberClima extends HTMLElement {
     const venVera = eco && vNum ? Math.min(vNum, 2) : vNum;
     // Ventola: un'elica vera per livello; gira solo quella scelta, alla sua
     // velocità (1 lenta … 5 veloce; in Eco al massimo come la 2), a stufa accesa.
-    const PALA = "M12 12c-.6-2.6-.2-6.2 2.2-7.6 1.9-1.1 3.6.6 2.7 2.6-.8 1.9-2.9 3.9-4.9 5z";
-    const elica = st => `<svg viewBox="0 0 24 24" class="fks-elica"><g class="fks-pale" style="${st || ""}">${[0, 90, 180, 270].map(a =>
-      `<path d="${PALA}" transform="rotate(${a} 12 12)"/>`).join("")}</g><circle cx="12" cy="12" r="2"/></svg>`;
+    // Elica disegnata come una ventola vera: 3 pale larghe e curve, mozzo, una
+    // griglia tonda leggera. Mentre gira, una copia sbiadita delle pale un po'
+    // indietro fa da «scia d'aria» (solo opacità, niente filtri).
+    const PALA = "M16 16C13.2 13.6 11.6 9.4 13.4 6.2 15 3.4 19.2 3.6 20.2 6.6 21.3 9.8 18.9 13.4 16 16Z";
+    const pale = [0, 120, 240].map(a => `<path d="${PALA}" transform="rotate(${a} 16 16)"/>`).join("");
+    const elica = st => `<svg viewBox="0 0 32 32" class="fks-elica">
+      <circle cx="16" cy="16" r="14.6" class="fks-gr"/><circle cx="16" cy="16" r="10.2" class="fks-gr2"/>
+      <g class="fks-pale" style="${st || ""}"><g class="fks-scia" transform="rotate(-24 16 16)">${pale}</g>${pale}</g>
+      <circle cx="16" cy="16" r="3.4" class="fks-mozzo"/><circle cx="16" cy="16" r="1.3" class="fks-mozzo2"/></svg>`;
     const DUR = [2.4, 1.6, 1.1, 0.75, 0.5];
     const gira = lv => `--fks-dur:${DUR[lv - 1]}s;${fase(Math.round(DUR[lv - 1] * 1000))}`;
     const tacche = [1, 2, 3, 4, 5].map(n => {
-      const on = venVera != null && n <= venVera, sel = String(n) === vv;
+      const sel = String(n) === vv, on = sel;
       const lv = eco ? Math.min(n, 2) : n;
       return `<button type="button" class="fks-vb${on ? " on" : ""}${sel ? " sel" : ""}${auto && sel ? " auto" : ""}${sel && brucia ? " gira" : ""}" data-rven="${n}" aria-label="Ventola ${n}">${elica(sel && brucia ? gira(lv) : "")}<small>${n}</small></button>`;
     }).join("");
@@ -14117,10 +14124,17 @@ const FK_CSS = `
   .fks-fl small,.fks-vb small{font-size:10.5px;font-weight:800;opacity:.7}
   .fks-fl.on{color:#ff8a4c}
   .fks-fl.on svg{opacity:1}
-  .fks-elica{width:24px;height:24px;fill:currentColor;opacity:.45}
+  .fks-elica{width:24px;height:24px;fill:currentColor;opacity:.45;transition:width .2s,height .2s}
   .fks-vb.on .fks-elica,.fks-vauto.sel .fks-elica{opacity:1}
+  .fks-vb.sel .fks-elica,.fks-vauto.sel .fks-elica{width:32px;height:32px}
+  .fks-gr{fill:none;stroke:currentColor;stroke-width:1.1;opacity:.35}
+  .fks-gr2{fill:none;stroke:currentColor;stroke-width:.7;opacity:.18}
+  .fks-mozzo{fill:currentColor}
+  .fks-mozzo2{fill:var(--fh-card-bg,#141b24);opacity:.85}
+  .fks-scia{opacity:0}
+  .fks-vb.gira .fks-scia,.fks-vauto.gira .fks-scia{opacity:.28}
   .fks-vb.on{color:#4fb6f7}
-  .fks-pale{transform-box:view-box;transform-origin:12px 12px}
+  .fks-pale{transform-box:view-box;transform-origin:16px 16px}
   .fks-vb.gira .fks-pale,.fks-vauto.gira .fks-pale{animation-name:fks-gira;animation-duration:var(--fks-dur,1.2s);animation-timing-function:linear;animation-iteration-count:infinite}
   @keyframes fks-gira{to{transform:rotate(360deg)}}
   .fks-fg{transform-box:fill-box;transform-origin:50% 100%}
