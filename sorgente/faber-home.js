@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.162.0";
+const FH_VERSION = "0.162.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13588,7 +13588,9 @@ const FK_CSS = `
   .fk-regpunto{width:8px;height:8px;border-radius:50%;background:var(--fh-c-muted,#93a1b0);flex:0 0 auto}
   .fk-regstato.on .fk-regpunto{background:var(--fk-c);box-shadow:0 0 8px var(--fk-c)}
   .fk-regstato.on b{color:var(--fk-c)}
-  /* Arrivati qui da un altro punto del pannello: la card si accende un attimo. */
+  /* Arrivati qui da un altro punto del pannello: la card si accende un attimo.
+     Il margine tiene il titolo della card sotto la barra di HA (56 px). */
+  faber-clima{scroll-margin-top:72px}
   faber-clima.fh-trovata .fk{animation:fk-trovata 1.6s ease-out}
   @keyframes fk-trovata{0%,35%{box-shadow:0 0 0 3px #ff8a4c,0 0 26px rgba(255,138,76,.5)}100%{box-shadow:none}}
   .fk-centro{display:flex;align-items:center;gap:14px;padding:2px 0}
