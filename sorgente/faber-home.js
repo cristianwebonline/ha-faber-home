@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.162.1";
+const FH_VERSION = "0.163.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -12672,8 +12672,20 @@ class FaberClima extends HTMLElement {
       // immediato, come e sempre stato.
       // "!== false": le card create prima che questa opzione esistesse non
       // hanno il campo salvato, e devono comportarsi come le nuove.
-      if (this._cfg.conferma_accensione !== false) {
-        this._confirm(acceso ? "Spegnere il climatizzatore?" : "Accendere il climatizzatore?", fai);
+      // Stufa a pellet con regola (08/12/26): accesa e spenta di fila riparte
+      // da capo (Cristian alle 09:59 l'ha vista ripartire). Se ha cambiato
+      // stato da meno di 3 minuti lo si dice prima, chiaro; poi decide lui.
+      const r = this._cfg.regola;
+      const accSt = r && r.acceso ? this._hass.states[r.acceso] : null;
+      const daSec = accSt && accSt.last_changed ? (Date.now() - Date.parse(accSt.last_changed)) / 1000 : 9999;
+      const cosa = tipoDisegno === "stufa" ? "la stufa" : "il climatizzatore";
+      if (accSt && daSec < 180) {
+        const fa = daSec < 60 ? Math.max(1, Math.round(daSec)) + " secondi" : Math.round(daSec / 60) + " min";
+        this._confirm(`Attenzione: ${cosa} è stata ${accSt.state === "on" ? "accesa" : "spenta"} ${fa} fa. `
+          + `Accesa e spenta di fila la stufa riparte da capo (pulizia e accensione). Aspetta almeno 3 minuti. `
+          + (acceso ? "Spegnere lo stesso?" : "Accendere lo stesso?"), fai);
+      } else if (this._cfg.conferma_accensione !== false) {
+        this._confirm(acceso ? `Spegnere ${cosa}?` : `Accendere ${cosa}?`, fai);
       } else fai();
     });
     q("[data-t]").forEach(b => b.addEventListener("click", () => {
@@ -13352,6 +13364,12 @@ class FaberClima extends HTMLElement {
       ${ven ? `<div class="fk-regr"><div class="fk-reglab">Ventola${mv === "Eco" ? " &middot; in Eco al massimo 2" : ""}</div>
         <div class="fk-regb" style="grid-template-columns:repeat(${venti.length},minmax(0,1fr))">
           ${venti.map(o => tasto("data-rven", o, o === vv, o)).join("")}</div></div>` : ""}
+      <div class="fk-regr"><div class="fk-reglab">Timer di spegnimento${this._onceAttivo() ? ` &middot; si spegne ${fhEsc(this._onceFra())} (alle ${fhEsc(this._onceOra)})` : ""}</div>
+        <div class="fk-regb" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+          ${[[30, "30 min"], [60, "1 ora"], [120, "2 ore"], [180, "3 ore"]].map(([m, t]) =>
+            `<button type="button" class="fk-rb txt" data-rtimer="${m}">${t}</button>`).join("")}
+          <button type="button" class="fk-rb txt${this._onceAttivo() ? " sel" : ""}" data-rprog><ha-icon icon="mdi:timer-outline"></ha-icon>Altro</button>
+        </div></div>
       <div class="fk-regnota">${fhEsc(nota)}</div>
     </div>`;
   }
@@ -13365,6 +13383,25 @@ class FaberClima extends HTMLElement {
     this._body.querySelectorAll("[data-rven]").forEach(b => b.addEventListener("click", () => {
       fhVibra(); sel(r.ventola, b.dataset.rven);
     }));
+    // Timer veloce, come nella tessera clima della Mini Card: spegne solo la
+    // stufa (termostato in off -> switch.pellet off), la presa resta accesa
+    // perche la stufa deve raffreddarsi. Stessa automazione "una volta" del
+    // tasto timer in alto, quindi la vedono e la annullano tutti e due.
+    this._body.querySelectorAll("[data-rtimer]").forEach(b => b.addEventListener("click", async () => {
+      fhVibra();
+      const d = new Date(Date.now() + Number(b.dataset.rtimer) * 60000);
+      const ora = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+      const st = this._st();
+      const nome = this._cfg.name || (st && st.attributes.friendly_name) || "Clima";
+      b.disabled = true; b.textContent = "...";
+      try {
+        await this._scriviSingolo("once_off", nome, ora, { gestisciSpina: false });
+        this._onceOra = ora; this._onceFirma = "on"; this._onceTs = Date.now();
+      } catch (e) { /* l'avviso resta com'era */ }
+      this._imp = null; this._render();
+    }));
+    const bProg = this._body.querySelector("[data-rprog]");
+    if (bProg) bProg.addEventListener("click", () => this._openTimer());
     this._body.querySelectorAll("[data-rpot]").forEach(b => b.addEventListener("click", () => {
       fhVibra();
       // In Auto la potenza la sceglie la casa: chi tocca un numero vuole
