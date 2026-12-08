@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.167.0";
+const FH_VERSION = "0.168.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -7435,6 +7435,8 @@ const FH_CSS = `
   /* Regolazioni della stufa (potenza, ventola, modo): stessi bianchi trasparenti. */
   .fh-app.vetro.chiaro .fk-reg{background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.12)!important}
   .fh-app.vetro.chiaro .fk-rb:not(.sel){background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.16)!important}
+  .fh-app.vetro.chiaro .fk-pelper>div{background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.12)!important}
+  .fh-app.vetro.chiaro .fk-pelbar{background:rgba(15,23,42,.1)!important}
   .fh-app.vetro.chiaro .fk-rb.sel{color:var(--fk-g)!important}
   .fh-app.vetro.chiaro .fk-regstato.on b,
   .fh-app.vetro.chiaro .fk-regora{color:var(--fk-g)!important}
@@ -12657,6 +12659,7 @@ class FaberClima extends HTMLElement {
       ["on", "off"].map(q => { const e = this._timerEntita(q); return e ? this._hass.states[e].state : ""; }).join(","),
       // Regolazioni della stufa (potenza, ventola, modo): stanno in aiutanti di HA, non nel clima.
       c.regola ? JSON.stringify(c.regola) + ["potenza", "ventola", "modo", "acceso", "ultimo"].map(k => v(c.regola[k])).join(",")
+        + (c.regola.pellet ? Object.values(c.regola.pellet).map(v).join(",") : "")
         + Math.floor(Date.now() / 300000) : ""].join("|");
   }
 
@@ -13577,7 +13580,36 @@ class FaberClima extends HTMLElement {
             `<button type="button" class="fk-rb txt" data-rtimer="${m}">${t}</button>`).join("")}
           <button type="button" class="fk-rb txt${this._onceAttivo() ? " sel" : ""}" data-rprog><ha-icon icon="mdi:timer-outline"></ha-icon>Altro</button>
         </div></div>
+      ${r.pellet ? this._pelletHTML(r.pellet) : ""}
       <div class="fk-regnota">${fhEsc(nota)}</div>
+    </div>`;
+  }
+
+  // ------------------------------------------- pellet: stima consumo (08/12/26)
+  // regola.pellet: {oggi, settimana, mese, serbatoio, ore, sacchi, prezzo,
+  // sacco_kg, carica (script), correzione}. Tutti sensori/aiutanti di HA: la
+  // card legge e basta; il tasto «Sacco caricato» chiama lo script.
+  _pelletHTML(pl) {
+    const h = this._hass, v = id => (id && h.states[id] ? h.states[id].state : null);
+    const n = id => { const x = Number(v(id)); return isFinite(x) && v(id) !== null && v(id) !== "" ? x : null; };
+    const kg = x => x == null ? "--" : x.toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15;
+    const euro = x => (prezzo && x != null) ? (x / sacco * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : "";
+    const per = [["Oggi", n(pl.oggi)], ["Settimana", n(pl.settimana)], ["Mese", n(pl.mese)]];
+    const liv = n(pl.serbatoio), ore = n(pl.ore), sacchi = n(pl.sacchi);
+    const pieno = Math.max(sacco, 16);
+    const perc = liv == null ? 0 : Math.max(0, Math.min(100, liv / pieno * 100));
+    const oreTxt = ore == null || !liv ? "" : ore >= 1 ? `finisce tra circa ${Math.round(ore)} ${Math.round(ore) === 1 ? "ora" : "ore"}` : "sta per finire";
+    const corr = n(pl.correzione);
+    const corrTxt = corr == null ? "" : Math.abs(corr - 1) < 0.05 ? "I sacchi caricati confermano la stima."
+      : `Dai sacchi caricati la stima sembra ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} sui kg/h (non applicata).`;
+    return `<div class="fk-regr fk-pel"><div class="fk-reglab">Pellet &middot; stima</div>
+      <div class="fk-pelper">${per.map(([t, x]) => `<div><small>${t}</small><b>${kg(x)}<i>kg</i></b>${euro(x) ? `<em>${euro(x)}</em>` : ""}</div>`).join("")}</div>
+      <div class="fk-pelserb"><div class="fk-pelbar"><span style="width:${perc.toFixed(0)}%"></span></div>
+        <div class="fk-peltxt"><b>${liv == null ? "--" : "≈ " + kg(liv) + " kg"}</b> nel serbatoio${oreTxt ? ` &middot; ${oreTxt}` : ""}</div></div>
+      <div class="fk-pelsacchi"><span>${sacchi == null ? "" : `${sacchi} ${sacchi === 1 ? "sacco caricato" : "sacchi caricati"}${prezzo ? " &middot; " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}`}</span>
+        ${pl.carica ? `<button type="button" class="fk-rb txt fk-pelbtn" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco caricato (+${kg(sacco)} kg)</button>` : ""}</div>
+      ${corrTxt ? `<div class="fk-regnota">${fhEsc(corrTxt)}</div>` : ""}
     </div>`;
   }
 
@@ -13611,6 +13643,14 @@ class FaberClima extends HTMLElement {
       } catch (e) { /* l'avviso resta com'era */ }
       this._imp = null; this._render();
     }));
+    const bSacco = this._body.querySelector("[data-rsacco]");
+    if (bSacco && r.pellet && r.pellet.carica) bSacco.addEventListener("click", () => {
+      const sk = this._hass.states[r.pellet.sacco_kg];
+      this._confirm(`Hai caricato un sacco da ${sk ? Number(sk.state).toLocaleString("it-IT") : 15} kg nella stufa?`, () => {
+        fhVibra(15);
+        this._hass.callService("script", "turn_on", { entity_id: r.pellet.carica });
+      });
+    });
     const bProg = this._body.querySelector("[data-rprog]");
     if (bProg) bProg.addEventListener("click", () => this._openTimer());
     this._body.querySelectorAll("[data-rpot]").forEach(b => b.addEventListener("click", () => {
@@ -13830,6 +13870,19 @@ const FK_CSS = `
     background:color-mix(in srgb,var(--fk-c) 18%,transparent)}
   .fk-regb.auto .fk-rb.sel{border-style:dashed}
   .fk-regnota{font-size:11px;font-weight:700;opacity:.65;line-height:1.35}
+  .fk-pel{display:flex;flex-direction:column;gap:9px}
+  .fk-pelper{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .fk-pelper>div{padding:8px 9px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);min-width:0}
+  .fk-pelper small{display:block;font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;opacity:.55}
+  .fk-pelper b{display:block;font-size:17px;font-weight:900;font-variant-numeric:tabular-nums;margin-top:2px}
+  .fk-pelper i{font-style:normal;font-size:10.5px;font-weight:800;opacity:.6;margin-left:3px}
+  .fk-pelper em{display:block;font-style:normal;font-size:11px;font-weight:700;opacity:.65}
+  .fk-pelbar{height:9px;border-radius:5px;background:rgba(255,255,255,.08);overflow:hidden}
+  .fk-pelbar span{display:block;height:100%;border-radius:5px;background:linear-gradient(90deg,#c47a2c,#ff8a4c)}
+  .fk-peltxt{font-size:12px;font-weight:700;margin-top:6px;opacity:.85}
+  .fk-peltxt b{font-weight:900;opacity:1}
+  .fk-pelsacchi{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;font-weight:700;opacity:.9}
+  .fk-pelbtn{padding:10px 12px;flex:0 0 auto}
   .fk-regstato{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:12.5px}
   .fk-regstato b{font-weight:900}
   .fk-regstato small{flex-basis:100%;padding-left:16px;font-size:11px;font-weight:700;opacity:.65;line-height:1.4}
