@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.159.0";
+const FH_VERSION = "0.159.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -1308,7 +1308,7 @@ class FaberHome extends HTMLElement {
   _wireSwipe(main) {
     if (!main || main.__swipe) return;
     main.__swipe = true;
-    const scorrevoli = ".fh-chips,.fh-attriga,.fh-azriga,.fh-navbar,.fw-rvista,.frb-chips,.fh-stanzegrid,[data-noswipe]";
+    const scorrevoli = ".fh-chips,.fh-attriga,.fh-azriga,.fh-navbar,.fw-rvista,.frb-chips,.fh-stanzegrid,.fk-scrim,.fk-rscroll,.fk-rscroll2,[data-noswipe]";
     let x0 = 0, y0 = 0, t0 = 0, deciso = 0;  // 0 = non si sa, 1 = di lato, -1 = in giu
     main.addEventListener("touchstart", e => {
       if (e.touches.length !== 1) { deciso = -1; return; }
@@ -7187,6 +7187,100 @@ const FH_CSS = `
     background:rgba(255,176,32,.18)!important;
     border-color:rgba(255,176,32,.5)!important;
   }
+  /* I fogli della card clima (Ventola/alette/programma e Programmazione):
+     prima restavano col fondo scuro della notte ma ereditavano le variabili
+     scure del giorno (--fh-c-muted, --fh-c-soft, --fh-c-warn), finendo
+     scuro su scuro e illeggibili. Qui si schiariscono come gli altri fogli. */
+  .fh-app.chiaro .fk-scrim{background:rgba(228,235,242,.72)!important}
+  .fh-app.chiaro .fk-modal{
+    background:#fbfaf7!important;
+    border-color:rgba(15,23,42,.14)!important;
+    box-shadow:0 24px 60px rgba(15,23,42,.22)!important;
+    color:#12161c!important;
+    color-scheme:light;
+  }
+  .fh-app.chiaro .fk-modal .fk-mx{
+    background:rgba(15,23,42,.06)!important;
+    border-color:rgba(15,23,42,.14)!important;
+    color:#12161c!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-pill,
+  .fh-app.chiaro .fk-modal .fk-tipo,
+  .fh-app.chiaro .fk-modal .fk-g{
+    background:rgba(15,23,42,.05)!important;
+    border-color:rgba(15,23,42,.15)!important;
+    color:#334155!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-pill:hover{
+    background:rgba(15,23,42,.10)!important;
+    color:#0f172a!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-pill.sel{
+    background:rgba(255,176,32,.22)!important;
+    border-color:rgba(180,105,0,.55)!important;
+    color:#7a4a00!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-tipo.sel,
+  .fh-app.chiaro .fk-modal .fk-g.sel{
+    background:rgba(124,58,237,.14)!important;
+    border-color:rgba(124,58,237,.5)!important;
+    color:#5b21b6!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-mb{
+    background:rgba(15,23,42,.05)!important;
+    border-color:rgba(15,23,42,.16)!important;
+    color:#12161c!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-mb:hover{
+    background:rgba(15,23,42,.10)!important;
+    color:#0f172a!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-mb.primario{
+    background:rgba(124,58,237,.15)!important;
+    border-color:rgba(124,58,237,.5)!important;
+    color:#5b21b6!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-once input,
+  .fh-app.chiaro .fk-modal .fk-tr input[type=time],
+  .fh-app.chiaro .fk-modal .fk-mriga input,
+  .fh-app.chiaro .fk-modal .fk-mora{
+    background:rgba(15,23,42,.05)!important;
+    border-color:rgba(15,23,42,.18)!important;
+    color:#12161c!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-sw{
+    background:rgba(15,23,42,.12)!important;
+    border-color:rgba(15,23,42,.22)!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-sw span{background:#64748b!important}
+  .fh-app.chiaro .fk-modal .fk-sw.on{
+    background:rgba(124,58,237,.24)!important;
+    border-color:rgba(124,58,237,.55)!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-sw.on span{background:#6d28d9!important}
+  .fh-app.chiaro .fk-modal .fk-mstato.acceso{
+    background:rgba(124,58,237,.12)!important;
+    color:#5b21b6!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-mstato.spento{
+    background:rgba(15,23,42,.06)!important;
+    color:#475569!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-mavviso{
+    background:rgba(255,176,32,.18)!important;
+    border-color:rgba(180,105,0,.45)!important;
+    color:#7a4a00!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-cons{
+    background:rgba(15,23,42,.04)!important;
+    border-color:rgba(15,23,42,.12)!important;
+  }
+  .fh-app.chiaro .fk-modal .fk-cb.oggi span{outline-color:rgba(15,23,42,.35)}
+  .fh-app.chiaro .fk-modal .fk-mnota,
+  .fh-app.chiaro .fk-modal .fk-mgruppo,
+  .fh-app.chiaro .fk-modal .fk-rlab,
+  .fh-app.chiaro .fk-modal .fk-th span,
+  .fh-app.chiaro .fk-modal .fk-once span{opacity:.72}
   .fh-app.vetro.chiaro .mc-sheet-handle{background:rgba(15,23,42,.22)!important}
   .fh-app.vetro.chiaro .csc-srow,
   .fh-app.vetro.chiaro .mc-modal .mc-row,
@@ -12018,7 +12112,7 @@ const FK_VENTOLA = {
 };
 
 const FK_ALETTE = {
-  swing: "Oscilla", auto: "Auto", top: "In alto", high: "Alta", mid_high: "Medio-alta",
+  on: "Oscilla", swing: "Oscilla", auto: "Auto", top: "In alto", high: "Alta", mid_high: "Medio-alta",
   mid_low: "Medio-bassa", low: "Bassa", bottom: "In basso", off: "Ferme",
   both_sides: "Ai lati", left: "Sinistra", forward: "Avanti", right: "Destra",
 };
@@ -12556,14 +12650,13 @@ class FaberClima extends HTMLElement {
     const scorri = {};
     box.querySelectorAll(".fk-rscroll").forEach(r => { scorri[r.dataset.riga] = r.scrollLeft; });
 
-    // Il foglio e scuro anche di giorno: al colore "da giorno" si passa lo
-    // stesso colore vivo della notte, altrimenti la cifra dei consumi
-    // diventerebbe scura su fondo scuro.
+    // Di giorno il foglio si schiarisce come gli altri di Faber Home: la cifra
+    // dei consumi porta con se la versione scura da giorno (m.g).
     box.innerHTML = `
       ${vent.length ? this._riga("Ventola", "fan", vent, a.fan_mode, FK_VENTOLA) : ""}
       ${alette.length ? this._riga("Alette", "swing", alette, a.swing_mode, FK_ALETTE) : ""}
       ${prog.length ? this._riga("Programma", "preset", prog, a.preset_mode, FK_PROGRAMMI) : ""}
-      ${this._consumiHTML(m.c, m.c)}`;
+      ${this._consumiHTML(m.c, m.g || m.c)}`;
 
     box.querySelectorAll(".fk-rscroll").forEach(r => {
       if (scorri[r.dataset.riga] != null) r.scrollLeft = scorri[r.dataset.riga];
@@ -12675,8 +12768,10 @@ class FaberClima extends HTMLElement {
     this.appendChild(scrim);
     const body = scrim.querySelector(".fk-mbody");
 
-    const cfgOn = await this._leggiTimer("on");
-    const cfgOff = await this._leggiTimer("off");
+    const [cfgOn, cfgOff, cfgOnceOn, cfgOnceOff] = await Promise.all([
+      this._leggiTimer("on"), this._leggiTimer("off"),
+      this._leggiTimer("once_on"), this._leggiTimer("once_off"),
+    ]);
     const entOn = this._timerEntita("on"), entOff = this._timerEntita("off");
 
     // --------------------------------------------- cosa c'e gia impostato
@@ -12708,8 +12803,6 @@ class FaberClima extends HTMLElement {
     const orariOn = this._leggiOrari(cfgOn, p.gestisciSpina ? p.anticipo : 0);
     const orariOff = this._leggiOrari(cfgOff, 0);
 
-    const cfgOnceOn = await this._leggiTimer("once_on");
-    const cfgOnceOff = await this._leggiTimer("once_off");
     const primoOrario = c => {
       const t = ((c && (c.triggers || c.trigger)) || [])[0];
       return t && typeof t.at === "string" ? this._hhmm(t.at) : "";
@@ -12734,8 +12827,8 @@ class FaberClima extends HTMLElement {
     };
     const esisteQualcosa = !!(cfgOn || cfgOff || cfgOnceOn || cfgOnceOff);
 
-    const GG = [["mon", "Lunedi"], ["tue", "Martedi"], ["wed", "Mercoledi"], ["thu", "Giovedi"],
-                ["fri", "Venerdi"], ["sat", "Sabato"], ["sun", "Domenica"]];
+    const GG = [["mon", "Lunedì"], ["tue", "Martedì"], ["wed", "Mercoledì"], ["thu", "Giovedì"],
+                ["fri", "Venerdì"], ["sat", "Sabato"], ["sun", "Domenica"]];
     const a = st ? st.attributes : {};
     const modi = (a.hvac_modes || []).filter(x => x !== "off");
     if (!modi.includes(p.modo)) p.modo = modi[0] || "heat";
@@ -12800,7 +12893,7 @@ class FaberClima extends HTMLElement {
           </div>`).join("")}
         </div>
         <div class="fk-mrighe">
-          <button type="button" class="fk-mb piccolo" data-copia>Copia lunedi su tutti</button>
+          <button type="button" class="fk-mb piccolo" data-copia>Copia lunedì su tutti</button>
           <button type="button" class="fk-mb piccolo" data-feriali>Solo lun-ven</button>
           <button type="button" class="fk-mb piccolo" data-svuota>Svuota</button>
         </div>
@@ -13182,7 +13275,7 @@ const FK_CSS = `
     padding:16px;box-sizing:border-box;background:rgba(4,6,10,.68);backdrop-filter:blur(6px)}
   .fk-modal{width:100%;max-width:430px;max-height:86vh;overflow-y:auto;border-radius:22px;
     background:#161a22;border:1px solid rgba(255,255,255,.14);
-    box-shadow:0 20px 60px rgba(0,0,0,.6);
+    box-shadow:0 20px 60px rgba(0,0,0,.6);color-scheme:dark;
     /* Il colore si dichiara qui e non si eredita: dentro il pannello chiaro di
        giorno il testo arrivava quasi nero su fondo scuro, illeggibile. */
     color:#eaf1f8}
@@ -13317,13 +13410,13 @@ const FK_CSS = `
   .fk-tval span{font-size:14px;font-weight:800;opacity:.6;margin-left:2px}
   .fk-tval small{display:block;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;opacity:.5;margin-top:4px}
   .fk-modi{display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));gap:7px}
-  .fk-mb{display:flex;flex-direction:column;align-items:center;gap:4px;padding:9px 4px;border-radius:14px;
+  .fk-modi .fk-mb{display:flex;flex-direction:column;align-items:center;gap:4px;padding:9px 4px;border-radius:14px;
     cursor:pointer;font:inherit;font-size:10.5px;font-weight:800;
     border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05);color:var(--fh-c-muted,#93a1b0);
     transition:background .2s,color .2s,border-color .2s}
-  .fk-mb ha-icon{--mdc-icon-size:19px}
-  .fk-mb:hover{background:rgba(255,255,255,.1);color:#eaf1f8}
-  .fk-mb.sel{color:var(--fk-c,#eaf1f8);border-color:color-mix(in srgb,var(--fk-c) 55%,transparent);
+  .fk-modi .fk-mb ha-icon{--mdc-icon-size:19px}
+  .fk-modi .fk-mb:hover{background:rgba(255,255,255,.1);color:#eaf1f8}
+  .fk-modi .fk-mb.sel{color:var(--fk-c,#eaf1f8);border-color:color-mix(in srgb,var(--fk-c) 55%,transparent);
     background:color-mix(in srgb,var(--fk-c) 16%,transparent)}
   .fk-cons{display:flex;flex-direction:column;gap:9px;padding:11px;border-radius:14px;
     background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08)}
