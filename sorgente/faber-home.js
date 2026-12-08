@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.172.1";
+const FH_VERSION = "0.173.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -117,6 +117,35 @@ function fhTitoloTema(fisso, scuro) {
     + " \u2014 segue l'orologio. Tocca per bloccarlo";
   return "Tema bloccato su " + (f === "notte" ? "notte" : "giorno")
     + ": non cambia piu con l'ora. Tocca ancora per tornare automatico";
+}
+
+// TIMER DAVVERO ACCESO (08/12/26, «se metto timer stufa non ho un riscontro»):
+// riscrivere un'automazione che esiste già la ricarica nello stato di prima, e
+// un ordine singolo già scattato si era spento da solo: il timer nuovo restava
+// scritto ma SPENTO. Dopo ogni scrittura si cerca l'automazione (per id
+// interno), la si accende e si controlla che sia accesa davvero.
+async function fhAttivaAuto(dammiHass, id) {
+  const trova = () => { const h = dammiHass(); return Object.keys(h.states).find(e => e.startsWith("automation.") && h.states[e].attributes.id === id) || null; };
+  let ent = null;
+  for (let i = 0; i < 30 && !ent; i++) { ent = trova(); if (!ent) await new Promise(r => setTimeout(r, 300)); }
+  if (!ent) return false;
+  if (dammiHass().states[ent].state !== "on") await dammiHass().callService("automation", "turn_on", { entity_id: ent });
+  for (let i = 0; i < 20; i++) { if (dammiHass().states[ent].state === "on") return true; await new Promise(r => setTimeout(r, 250)); }
+  return dammiHass().states[ent].state === "on";
+}
+// Messaggio corto in basso, sopra a tutto: conferma o errore, mai silenzio.
+function fhToast(testo, errore) {
+  document.querySelectorAll(".fh-toastmsg").forEach(x => x.remove());
+  const d = document.createElement("div");
+  d.className = "fh-toastmsg";
+  d.setAttribute("role", "status");
+  d.textContent = testo;
+  d.style.cssText = "position:fixed;left:50%;bottom:calc(96px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:100000;"
+    + "max-width:min(92vw,420px);padding:12px 18px;border-radius:16px;font:700 14px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;"
+    + "text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.35);color:#fff;background:" + (errore ? "rgba(200,40,40,.96)" : "rgba(22,28,38,.96)")
+    + ";border:1px solid " + (errore ? "rgba(255,120,120,.6)" : "rgba(255,138,76,.55)");
+  document.body.appendChild(d);
+  setTimeout(() => d.remove(), errore ? 6000 : 3800);
 }
 
 function fhEsc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -12674,7 +12703,7 @@ class FaberClima extends HTMLElement {
       // Regolazioni della stufa (potenza, ventola, modo): stanno in aiutanti di HA, non nel clima.
       c.regola ? JSON.stringify(c.regola) + ["potenza", "ventola", "modo", "acceso", "ultimo"].map(k => v(c.regola[k])).join(",")
         + (c.regola.pellet ? Object.values(c.regola.pellet).map(v).join(",") : "")
-        + Math.floor(Date.now() / 300000) : ""].join("|");
+        + Math.floor(Date.now() / 60000) : ""].join("|");
   }
 
   _render() {
@@ -13385,9 +13414,11 @@ class FaberClima extends HTMLElement {
           } else {
             msg("Salvato.");
           }
+          fhToast(onceOff ? `Timer: ${nome} si spegne alle ${onceOff}` : "Programma salvato");
           setTimeout(() => scrim.remove(), 1200);
         } catch (e) {
           msg("Non sono riuscito a salvare: " + ((e && e.message) || e));
+          fhToast("Non salvato: " + ((e && e.message) || e), true);
         }
       });
     };
@@ -13433,6 +13464,8 @@ class FaberClima extends HTMLElement {
       conditions: [],
       actions,
     });
+    const ok = await fhAttivaAuto(() => this._hass, this._timerId(quale));
+    if (!ok) throw new Error("l'automazione del timer non si è accesa");
   }
 
   async _scriviProgramma(quale, nome, orari, p) {
@@ -13619,7 +13652,7 @@ class FaberClima extends HTMLElement {
 
     // Timer: un tasto solo; aperto mostra le scelte.
     const tAtt = this._onceAttivo();
-    const timerTesto = tAtt ? `si spegne ${this._onceFra()}` : "Timer";
+    const timerTesto = tAtt ? `si spegne alle ${this._onceOra} · ${this._onceFra()}` : "Timer";
 
     // Pellet: striscia corta.
     const pl = r.pellet;
@@ -13711,6 +13744,7 @@ class FaberClima extends HTMLElement {
         <button type="button" class="fks-tb${tAtt ? " on" : ""}${ap.timer ? " aperto" : ""}" data-stog="timer"><ha-icon icon="mdi:timer-outline"></ha-icon>${fhEsc(timerTesto)}</button>
         <button type="button" class="fks-tb${ap.dett ? " aperto" : ""}" data-stog="dett"><ha-icon icon="mdi:information-outline"></ha-icon>Dettagli</button>
       </div>
+      ${tAtt && !ap.timer ? `<div class="fks-tatt fks-tattfuori"><span><ha-icon icon="mdi:timer-outline"></ha-icon> Si spegne alle <b>${fhEsc(this._onceOra)}</b> · ${fhEsc(this._onceFra())}</span><button type="button" class="fk-rb txt" data-tann>Annulla</button></div>` : ""}
       ${ap.timer ? `<div class="fks-pannello" style="--fk-c:#ff8a4c;--fk-g:#b3400e">
         <div class="fks-tgrid">${[[30, "30 min"], [60, "1 ora"], [120, "2 ore"], [180, "3 ore"]].map(([mm, t]) =>
           `<button type="button" class="fk-rb txt" data-rtimer="${mm}">${t}</button>`).join("")}
@@ -13851,7 +13885,10 @@ class FaberClima extends HTMLElement {
       try {
         await this._scriviSingolo("once_off", nome, ora, { gestisciSpina: false });
         this._onceOra = ora; this._onceFirma = "on"; this._onceTs = Date.now();
-      } catch (e) { /* l'avviso resta com'era */ }
+        fhToast(`Timer: ${/stufa/i.test(nome) ? "la stufa" : nome} si spegne alle ${ora}`);
+      } catch (e) {
+        fhToast("Timer NON impostato: " + ((e && e.message) || "errore"), true);
+      }
       this._imp = null; this._render();
     }));
     const bSacco = this._body.querySelector("[data-rsacco]");
@@ -14172,6 +14209,8 @@ const FK_CSS = `
   .fks-tgrid .fk-rb{padding:10px 2px}
   .fks-tatt{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12.5px;font-weight:700}
   .fks-tatt .fk-rb{padding:8px 12px;flex:0 0 auto}
+  .fks-tattfuori{padding:9px 11px;border-radius:14px;border:1px solid rgba(255,138,76,.45);background:rgba(255,138,76,.1);--fk-c:#ff8a4c;--fk-g:#b3400e}
+  .fks-tattfuori ha-icon{--mdc-icon-size:16px;vertical-align:-3px}
   .fks-nota{font-size:11.5px;font-weight:700;opacity:.72;line-height:1.4}
   .fks-pel{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09)}
   .fks-silo{width:24px;height:34px;flex:0 0 auto}
@@ -14327,6 +14366,11 @@ class FaberStufaIr extends HTMLElement {
     return Object.keys(this._hass.states).find(e => e.startsWith("automation.") && this._hass.states[e].attributes.id === id) || null;
   }
   _timerOn() { const e = this._timerEnt(); return !!e && this._hass.states[e].state === "on"; }
+  _fra(hhmm) {
+    const [h, m] = String(hhmm).split(":").map(Number); const d = new Date();
+    const n = ((h * 60 + m - (d.getHours() * 60 + d.getMinutes())) % 1440 + 1440) % 1440;
+    return n < 1 ? "tra meno di un minuto" : n < 60 ? "tra " + n + " min" : "tra " + Math.floor(n / 60) + " h" + (n % 60 ? " " + String(n % 60).padStart(2, "0") : "");
+  }
 
   // Lo stato vero, dai watt.
   _stato() {
@@ -14425,9 +14469,10 @@ class FaberStufaIr extends HTMLElement {
       ${c.cmd.modo ? `<button type="button" class="fir-t fir-modo" data-ir="modo" ${presaOn ? "" : "disabled"}><ha-icon icon="mdi:sync"></ha-icon><span>Modalità</span></button>` : ""}
       <div class="fks-nota fir-onesta">La stufa non dice a che livello è: ogni tocco = un passo.</div>
       <div class="fks-tasti">
-        <button type="button" class="fks-tb${tOn ? " on" : ""}${ap.timer ? " aperto" : ""}" data-fstog="timer"><ha-icon icon="mdi:timer-outline"></ha-icon>${tOn && this._tOra ? "si spegne alle " + fhEsc(this._tOra) : "Timer"}</button>
+        <button type="button" class="fks-tb${tOn ? " on" : ""}${ap.timer ? " aperto" : ""}" data-fstog="timer"><ha-icon icon="mdi:timer-outline"></ha-icon>${tOn && this._tOra ? "si spegne alle " + fhEsc(this._tOra) + " · " + fhEsc(this._fra(this._tOra)) : "Timer"}</button>
         ${p ? `<button type="button" class="fks-tb${ap.prog ? " aperto" : ""}" data-fstog="prog"><ha-icon icon="mdi:calendar-clock"></ha-icon>Programma</button>` : ""}
       </div>
+      ${tOn && this._tOra && !ap.timer ? `<div class="fks-tatt fks-tattfuori"><span><ha-icon icon="mdi:timer-outline"></ha-icon> Si spegne alle <b>${fhEsc(this._tOra)}</b> · ${fhEsc(this._fra(this._tOra))}</span><button type="button" class="fk-rb txt" data-ftann>Annulla</button></div>` : ""}
       ${ap.timer ? `<div class="fks-pannello" style="--fk-c:#ff8a4c;--fk-g:#b3400e"><div class="fks-tgrid">${[[30, "30 min"], [60, "1 ora"], [120, "2 ore"], [180, "3 ore"]].map(([m, t]) =>
           `<button type="button" class="fk-rb txt" data-ftimer="${m}">${t}</button>`).join("")}${tOn ? `<button type="button" class="fk-rb txt" data-ftann>Annulla</button>` : ""}</div>
         <div class="fks-nota">All'ora scelta manda lo spegnimento, solo se la stufa risulta accesa. La presa resta accesa.</div></div>` : ""}
@@ -14490,13 +14535,17 @@ class FaberStufaIr extends HTMLElement {
           actions: [{ action: "script.turn_on", target: { entity_id: c.comando } },
             { action: "automation.turn_off", target: { entity_id: "{{ this.entity_id }}" }, data: { stop_actions: false } }],
         });
+        const ok = await fhAttivaAuto(() => this._hass, this._timerId());
+        if (!ok) throw new Error("l'automazione del timer non si è accesa");
         this._tOra = ora;
-      } catch (e) { /* resta com'era */ }
+        fhToast(`Timer: la stufa si spegne alle ${ora}`);
+      } catch (e) { fhToast("Timer NON impostato: " + ((e && e.message) || "errore"), true); }
       this._imp = null; this._render();
     }));
     const ba = q("[data-ftann]");
     if (ba) ba.addEventListener("click", async () => {
-      try { await this._hass.callApi("delete", "config/automation/config/" + this._timerId()); this._tOra = null; } catch (e) { /* niente */ }
+      try { await this._hass.callApi("delete", "config/automation/config/" + this._timerId()); this._tOra = null; fhToast("Timer annullato"); }
+      catch (e) { fhToast("Non sono riuscito ad annullare il timer", true); }
       this._imp = null; this._render();
     });
     this._body.querySelectorAll("[data-pora]").forEach(i => i.addEventListener("change", () => {
