@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.173.1";
+const FH_VERSION = "0.173.2";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13662,7 +13662,8 @@ class FaberClima extends HTMLElement {
 
     // Timer: un tasto solo; aperto mostra le scelte.
     const tAtt = this._onceAttivo();
-    const timerTesto = tAtt ? `si spegne alle ${this._onceOra} · ${this._onceFra()}` : "Timer";
+    // Il tasto è stretto: dice solo l'ora; la riga sotto dice «Si spegne alle … · tra …» con Annulla.
+    const timerTesto = tAtt ? `Timer · ${this._onceOra}` : "Timer";
 
     // Pellet: striscia corta.
     const pl = r.pellet;
@@ -14479,7 +14480,7 @@ class FaberStufaIr extends HTMLElement {
       ${c.cmd.modo ? `<button type="button" class="fir-t fir-modo" data-ir="modo" ${presaOn ? "" : "disabled"}><ha-icon icon="mdi:sync"></ha-icon><span>Modalità</span></button>` : ""}
       <div class="fks-nota fir-onesta">La stufa non dice a che livello è: ogni tocco = un passo.</div>
       <div class="fks-tasti">
-        <button type="button" class="fks-tb${tOn ? " on" : ""}${ap.timer ? " aperto" : ""}" data-fstog="timer"><ha-icon icon="mdi:timer-outline"></ha-icon>${tOn && this._tOra ? "si spegne alle " + fhEsc(this._tOra) + " · " + fhEsc(this._fra(this._tOra)) : "Timer"}</button>
+        <button type="button" class="fks-tb${tOn ? " on" : ""}${ap.timer ? " aperto" : ""}" data-fstog="timer"><ha-icon icon="mdi:timer-outline"></ha-icon>${tOn && this._tOra ? "Timer · " + fhEsc(this._tOra) : "Timer"}</button>
         ${p ? `<button type="button" class="fks-tb${ap.prog ? " aperto" : ""}" data-fstog="prog"><ha-icon icon="mdi:calendar-clock"></ha-icon>Programma</button>` : ""}
       </div>
       ${tOn && this._tOra && !ap.timer ? `<div class="fks-tatt fks-tattfuori"><span><ha-icon icon="mdi:timer-outline"></ha-icon> Si spegne alle <b>${fhEsc(this._tOra)}</b> · ${fhEsc(this._fra(this._tOra))}</span><button type="button" class="fk-rb txt" data-ftann>Annulla</button></div>` : ""}
