@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.163.0";
+const FH_VERSION = "0.164.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -7275,7 +7275,8 @@ const FH_CSS = `
   .fh-app.vetro.chiaro .fk-reg{background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.12)!important}
   .fh-app.vetro.chiaro .fk-rb:not(.sel){background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.16)!important}
   .fh-app.vetro.chiaro .fk-rb.sel{color:var(--fk-g)!important}
-  .fh-app.vetro.chiaro .fk-regstato.on b{color:var(--fk-g)!important}
+  .fh-app.vetro.chiaro .fk-regstato.on b,
+  .fh-app.vetro.chiaro .fk-regora{color:var(--fk-g)!important}
 
   /* I FOGLI CHE SI APRONO, DI GIORNO.
      Hanno il fondo scuro scritto dentro di se ma prendono il testo dal tema
@@ -12471,7 +12472,8 @@ class FaberClima extends HTMLElement {
       c.energy, c.prezzo_kwh, c.storico_giorni, this._onceAttivo() ? this._onceOra + this._onceFra() : "",
       ["on", "off"].map(q => { const e = this._timerEntita(q); return e ? this._hass.states[e].state : ""; }).join(","),
       // Regolazioni della stufa (potenza, ventola, modo): stanno in aiutanti di HA, non nel clima.
-      c.regola ? JSON.stringify(c.regola) + ["potenza", "ventola", "modo", "acceso", "ultimo"].map(k => v(c.regola[k])).join(",") : ""].join("|");
+      c.regola ? JSON.stringify(c.regola) + ["potenza", "ventola", "modo", "acceso", "ultimo"].map(k => v(c.regola[k])).join(",")
+        + Math.floor(Date.now() / 300000) : ""].join("|");
   }
 
   _render() {
@@ -13342,7 +13344,25 @@ class FaberClima extends HTMLElement {
     const ult = s(r.ultimo);
     // "M-p3-f1" -> "Manuale/Auto P3, ventola 1"; "E-..." -> Eco. "spenta" = niente mandato da quando e spenta.
     const um = ult && /^([ME])-p(\d)-f(\d)$/.exec(ult.state);
-    const ultimo = um ? `${um[1] === "E" ? "Eco" : "Manuale"}, potenza ${um[2]}, ventola ${um[3] === "6" ? "auto" : um[3]}` : "";
+    // Il codice MCZ di Manuale e Auto e lo stesso (modo 1): il nome giusto e
+    // quello scelto da Cristian, non quello del codice (08/12/26: «dice Manuale ma sono in Auto»).
+    const hm = t => { const d = t ? new Date(t) : null; return d && !isNaN(d) ? d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : ""; };
+    const nomeCod = um ? (um[1] === "E" ? "Eco" : (mv === "Auto" ? "Auto" : "Manuale")) : "";
+    const ultimo = um ? `${nomeCod}, potenza ${um[2]}, ventola ${um[3] === "6" ? "auto" : um[3]}${hm(ult.last_changed) ? " · alle " + hm(ult.last_changed) : ""}` : "";
+    // Cosa sta facendo ADESSO, in grande: modo, potenza, ventola (in Eco la ventola vera e al massimo 2).
+    const venVera = vv == null ? null : mv === "Eco" ? (vv === "Auto" ? "2" : String(Math.min(Number(vv) || 2, 2))) : vv;
+    const ora = mv && pv != null ? `${mv} · potenza ${pv} · ventola ${venVera === "Auto" ? "auto" : venVera}` : "";
+    const cl = this._st(); const ca = cl ? cl.attributes : {};
+    const f1 = x => (Math.round(Number(x) * 10) / 10).toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    let perche = "";
+    if (mv === "Auto" && ca.current_temperature != null && ca.temperature != null) {
+      const manca = Number(ca.temperature) - Number(ca.current_temperature);
+      const prossimo = new Date(); prossimo.setSeconds(0, 0); prossimo.setMinutes(Math.floor(prossimo.getMinutes() / 5) * 5 + 5);
+      perche = `sala ${f1(ca.current_temperature)} °C → voluta ${f1(ca.temperature)} °C · `
+        + (manca > 0 ? `mancano ${f1(manca)} °C` : "temperatura raggiunta")
+        + (pot && hm(pot.last_changed) ? ` · potenza scelta alle ${hm(pot.last_changed)}` : "")
+        + ` · prossimo controllo alle ${hm(prossimo)}`;
+    }
     const ICO = { Manuale: "mdi:hand-back-right-outline", Auto: "mdi:thermostat-auto", Eco: "mdi:leaf" };
     const modi = mod ? (mod.attributes.options || []) : [];
     const venti = ven ? (ven.attributes.options || []) : [];
@@ -13354,7 +13374,10 @@ class FaberClima extends HTMLElement {
       ${attr}="${fhEsc(val)}">${icona ? `<ha-icon icon="${icona}"></ha-icon>` : ""}${fhEsc(testo)}</button>`;
     return `<div class="fk-reg" style="--fk-c:#ff8a4c;--fk-g:#b3400e">
       ${acc ? `<div class="fk-regstato${accesa ? " on" : ""}"><span class="fk-regpunto"></span>
-        <b>${accesa ? "Stufa accesa" : "Stufa spenta"}</b>${ultimo ? `<small>ultimo comando: ${fhEsc(ultimo)}</small>` : ""}</div>` : ""}
+        <b>${accesa ? "Stufa accesa" : "Stufa spenta"}</b>
+        ${ora ? `<div class="fk-regora">${fhEsc(ora)}</div>` : ""}
+        ${perche ? `<small>${fhEsc(perche)}</small>` : ""}
+        ${ultimo ? `<small>ultimo comando mandato: ${fhEsc(ultimo)}</small>` : ""}</div>` : ""}
       ${mod ? `<div class="fk-regr"><div class="fk-reglab">Modo</div>
         <div class="fk-regb" style="grid-template-columns:repeat(${modi.length},minmax(0,1fr))">
           ${modi.map(o => tasto("data-rmodo", o, o === mv, o, ICO[o] || "mdi:circle-outline")).join("")}</div></div>` : ""}
@@ -13621,7 +13644,9 @@ const FK_CSS = `
   .fk-regnota{font-size:11px;font-weight:700;opacity:.65;line-height:1.35}
   .fk-regstato{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;font-size:12.5px}
   .fk-regstato b{font-weight:900}
-  .fk-regstato small{flex-basis:100%;padding-left:16px;font-size:11px;font-weight:700;opacity:.65}
+  .fk-regstato small{flex-basis:100%;padding-left:16px;font-size:11px;font-weight:700;opacity:.65;line-height:1.4}
+  .fk-regora{flex-basis:100%;padding-left:16px;font-size:19px;font-weight:900;line-height:1.2;color:var(--fk-c);
+    font-variant-numeric:tabular-nums}
   .fk-regpunto{width:8px;height:8px;border-radius:50%;background:var(--fh-c-muted,#93a1b0);flex:0 0 auto}
   .fk-regstato.on .fk-regpunto{background:var(--fk-c);box-shadow:0 0 8px var(--fk-c)}
   .fk-regstato.on b{color:var(--fk-c)}
