@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.168.0";
+const FH_VERSION = "0.168.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13592,7 +13592,7 @@ class FaberClima extends HTMLElement {
   _pelletHTML(pl) {
     const h = this._hass, v = id => (id && h.states[id] ? h.states[id].state : null);
     const n = id => { const x = Number(v(id)); return isFinite(x) && v(id) !== null && v(id) !== "" ? x : null; };
-    const kg = x => x == null ? "--" : x.toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const kg = x => x == null ? "--" : x.toLocaleString("it-IT", { minimumFractionDigits: x > 0 && x < 1 ? 2 : 1, maximumFractionDigits: x > 0 && x < 1 ? 2 : 1 });
     const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15;
     const euro = x => (prezzo && x != null) ? (x / sacco * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : "";
     const per = [["Oggi", n(pl.oggi)], ["Settimana", n(pl.settimana)], ["Mese", n(pl.mese)]];
@@ -13607,7 +13607,7 @@ class FaberClima extends HTMLElement {
       <div class="fk-pelper">${per.map(([t, x]) => `<div><small>${t}</small><b>${kg(x)}<i>kg</i></b>${euro(x) ? `<em>${euro(x)}</em>` : ""}</div>`).join("")}</div>
       <div class="fk-pelserb"><div class="fk-pelbar"><span style="width:${perc.toFixed(0)}%"></span></div>
         <div class="fk-peltxt"><b>${liv == null ? "--" : "≈ " + kg(liv) + " kg"}</b> nel serbatoio${oreTxt ? ` &middot; ${oreTxt}` : ""}</div></div>
-      <div class="fk-pelsacchi"><span>${sacchi == null ? "" : `${sacchi} ${sacchi === 1 ? "sacco caricato" : "sacchi caricati"}${prezzo ? " &middot; " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}`}</span>
+      <div class="fk-pelsacchi"><span>${sacchi == null ? "" : !sacchi ? "Nessun sacco segnato: tocca il tasto quando carichi" : `${sacchi} ${sacchi === 1 ? "sacco caricato" : "sacchi caricati"}${prezzo ? " &middot; " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}`}</span>
         ${pl.carica ? `<button type="button" class="fk-rb txt fk-pelbtn" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco caricato (+${kg(sacco)} kg)</button>` : ""}</div>
       ${corrTxt ? `<div class="fk-regnota">${fhEsc(corrTxt)}</div>` : ""}
     </div>`;
