@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.166.0";
+const FH_VERSION = "0.167.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -2978,6 +2978,10 @@ class FaberHome extends HTMLElement {
           // Card che compare solo quando un'entita e accesa (fh_se). In modifica
           // resta sempre visibile, senno non si potrebbe ne spostare ne cancellare.
           if (!this._edit && cardCfg && cardCfg.fh_se) slot.dataset.fhSe = cardCfg.fh_se;
+          // fh_se_disp (08/12/26, albero di Natale): la card c'e quando l'entita
+          // esiste e risponde (anche spenta), sparisce se e staccata
+          // (unavailable/unknown/assente). Cristian: «presa non disponibile = staccata».
+          if (!this._edit && cardCfg && cardCfg.fh_se_disp) slot.dataset.fhDisp = cardCfg.fh_se_disp;
           if (cardCfg && cardCfg.type === "custom:mini-card") slot.classList.add("tessera");
           // Tessera di un clima o di una stufa: da accesa va in testa alla riga.
           if (!this._edit && cardCfg && cardCfg.type === "custom:mini-card" && (cardCfg.climate || cardCfg.stato)) {
@@ -3186,11 +3190,13 @@ class FaberHome extends HTMLElement {
   }
 
   _aggiornaCondizionate() {
-    const slots = this.querySelectorAll("[data-fh-se]");
+    const slots = this.querySelectorAll("[data-fh-se],[data-fh-disp]");
     if (!slots.length) return;
     const righe = new Set();
     slots.forEach(s => {
-      const on = this._seAttiva({ fh_se: s.dataset.fhSe });
+      const dsp = s.dataset.fhDisp ? (this._hass && this._hass.states[s.dataset.fhDisp]) : null;
+      const on = (!s.dataset.fhSe || this._seAttiva({ fh_se: s.dataset.fhSe }))
+        && (!s.dataset.fhDisp || (!!dsp && !["unavailable", "unknown"].includes(dsp.state)));
       s.style.display = on ? "" : "none";
       // Una tessera che sparisce non deve lasciare aperto il suo foglio.
       if (!on) s.querySelectorAll(".mc-scrim.on").forEach(x => x.classList.remove("on"));
@@ -6379,6 +6385,7 @@ class FaberHome extends HTMLElement {
     const pulita = Object.assign({}, cardCfg);
     delete pulita.fh_popup;
     delete pulita.fh_se;
+    delete pulita.fh_se_disp;
     try {
       if (helpers && helpers.createCardElement) el = helpers.createCardElement(pulita);
       else if (pulita.type && pulita.type.startsWith("custom:")) {
@@ -6460,6 +6467,8 @@ class FaberHome extends HTMLElement {
           // Una card nascosta perche la sua presa e spenta non e un guasto:
           // l'apparecchio e staccato apposta.
           if (v.fh_se && !this._seAttiva(v)) return;
+          // Ne una card che c'e solo quando la sua presa e attaccata (albero di Natale).
+          if (v.fh_se_disp) return;
           Object.keys(v).forEach(k => gira(v[k]));
         }
       };
@@ -8669,7 +8678,8 @@ const FH_TABLET = {
     const out = { luci: [], tv: [], prese: [], clima: [], altro: [], via: [] };
     const visti = new Set();
     const climi = new Set();
-    const nascostaSe = cd => cd.fh_se && !this._ftAcceso(cd.fh_se);
+    const nascostaSe = cd => (cd.fh_se && !this._ftAcceso(cd.fh_se))
+      || (cd.fh_se_disp && (!this._hass.states[cd.fh_se_disp] || ["unavailable", "unknown"].includes(this._hass.states[cd.fh_se_disp].state)));
     const gira = cd => {
       if (!cd || typeof cd !== "object") return;
       if (Array.isArray(cd.cards) && !cd.type) { cd.cards.forEach(gira); return; }
