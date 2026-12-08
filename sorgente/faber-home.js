@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.160.0";
+const FH_VERSION = "0.160.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -2772,11 +2772,15 @@ class FaberHome extends HTMLElement {
 
   // Quando sei in una pagina clima (Clima Sala, Clima Camera, Clima casa...)
   // trova la stanza da cui vieni cosi la X in alto ti riporta subito li.
+  // Vale anche per il Telecomando (pagina "multimedia") e le pagine TV:
+  // pagine nascoste che si aprono da una stanza e prima non avevano la X.
   _stanzaRitorno(page) {
     if (!page || !page.nascosta || page.stanza) return null;
-    const eClima = String(page.id || "").toLowerCase().startsWith("clima")
-      || (page.rows || []).some(r => (r.cols || []).some(c => (c.cards || []).some(cd => cd && cd.type === "custom:faber-clima")));
-    if (!eClima) return null;
+    const pid = String(page.id || "").toLowerCase();
+    const tipi = ["custom:faber-clima", "custom:faber-media"];
+    const eApribile = pid.startsWith("clima") || pid === "multimedia" || pid.startsWith("tv")
+      || (page.rows || []).some(r => (r.cols || []).some(c => (c.cards || []).some(cd => cd && tipi.includes(cd.type))));
+    if (!eApribile) return null;
     const pagine = (this._cfg && this._cfg.pages) || [];
     let idx = -1;
     if (Array.isArray(page.barra)) {
@@ -2787,6 +2791,12 @@ class FaberHome extends HTMLElement {
     }
     if (idx < 0 && this._ultimaStanza != null && this._ultimaStanza !== this._page && pagine[this._ultimaStanza]) {
       idx = this._ultimaStanza;
+    }
+    // Nessuna stanza nella barra e nessuna visitata: la stanza che ha
+    // questa pagina nella sua barra (es. Sala -> Telecomando).
+    if (idx < 0 && page.id) {
+      const j = pagine.findIndex(p => p && p.stanza && Array.isArray(p.barra) && p.barra.includes(page.id));
+      if (j >= 0 && j !== this._page) idx = j;
     }
     if (idx < 0 && this._paginaPrima != null && this._paginaPrima !== this._page && pagine[this._paginaPrima]) {
       idx = this._paginaPrima;
