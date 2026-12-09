@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.175.0";
+const FH_VERSION = "0.176.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -159,6 +159,12 @@ function fhToast(testo, errore) {
 }
 
 function fhEsc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+// Euro all'italiana («4,54 €»); null = «--». cifre = decimali (2, o 3 per i €/kWh).
+function fhEur(x, cifre) {
+  if (x == null || !isFinite(x)) return "--";
+  const d = cifre || 2;
+  return x.toLocaleString("it-IT", { style: "currency", currency: "EUR", minimumFractionDigits: d, maximumFractionDigits: d });
+}
 function fhUid(p) { return (p || "id") + Math.random().toString(36).slice(2, 8); }
 
 const FH_WEATHER_IT = {
@@ -13688,9 +13694,13 @@ class FaberClima extends HTMLElement {
       const silo = conSerb ? `<svg class="fks-silo" viewBox="0 0 24 34"><defs><clipPath id="fksclip${this._uidSilo || (this._uidSilo = Math.random().toString(36).slice(2, 7))}"><path d="M3 4h18v20l-9 8-9-8z"/></clipPath></defs>
           <rect x="0" y="${yv.toFixed(1)}" width="24" height="34" clip-path="url(#fksclip${this._uidSilo})" class="fks-silo-p"/>
           <path d="M3 4h18v20l-9 8-9-8z" class="fks-silo-c"/></svg>` : `<ha-icon class="fks-pelico" icon="mdi:fire"></ha-icon>`;
+      // Con la corrente: in grande quanto costa OGGI la stufa (pellet + corrente).
+      const cOggi = !conSerb && this._pelConLuce(pl) ? this._pelCosti(pl, pl.oggi, pl.kwh_oggi) : null;
       const titolo = conSerb ? `${liv == null ? "--" : kg(liv) + " kg"}${ore && liv ? ` · circa ${Math.round(ore)} h` : ""}`
+        : cOggi ? `Oggi ${fhEur(cOggi.tot)} · ${kg(oggi)} kg`
         : `Oggi ${kg(oggi)} kg${eur(oggi) ? " · " + eur(oggi) : ""}`;
       const sotto = conSerb ? `oggi ${kg(oggi)} kg${eur(oggi) ? " · " + eur(oggi) : ""}`
+        : cOggi ? `pellet ${fhEur(cOggi.pel)} + corrente ${fhEur(cOggi.luce)}`
         : `settimana ${kg(sett)} kg · mese ${kg(mese)} kg`;
       pelHTML = `<div class="fks-pel">
         ${silo}
@@ -13872,13 +13882,49 @@ class FaberClima extends HTMLElement {
       const d = new Date(pl.dal + "T12:00:00");
       if (!isNaN(d)) { const g = d.getDate(); dal = `${g === 8 || g === 11 ? "dall'" : "dal "}${g} ${d.toLocaleDateString("it-IT", { month: "long" })}`; }
     }
-    const righe = [["Oggi", pl.oggi, pl.ore_oggi], ["Settimana", pl.settimana, pl.ore_settimana], ["Mese", pl.mese, pl.ore_mese]];
-    if (pl.totale || pl.ore_totali) righe.push(["Totale", pl.totale, pl.ore_totali, dal]);
+    const righe = [["Oggi", pl.oggi, pl.ore_oggi, "", pl.kwh_oggi], ["Settimana", pl.settimana, pl.ore_settimana, "", pl.kwh_settimana],
+      ["Mese", pl.mese, pl.ore_mese, "", pl.kwh_mese]];
+    if (pl.totale || pl.ore_totali) righe.push(["Totale", pl.totale, pl.ore_totali, dal, pl.kwh_totale]);
+    // 09/12/26 sera: con la corrente (kwh_* + prezzo_kwh) le colonne sono tre
+    // somme in euro: PELLET · CORRENTE · TOTALE; sotto, piccoli, kg, kWh e ore.
+    const conLuce = this._pelConLuce(pl);
+    if (conLuce) {
+      const cella = ([t, k, o, sotto, w]) => {
+        const c = this._pelCosti(pl, k, w);
+        return `<div class="fks-ptr${t === "Totale" ? " tot" : ""}"><span class="fks-ptn">${t}${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</span>
+        <span>${fhEur(c.pel)}<small>${kg(c.kg)} kg</small></span>
+        <span>${fhEur(c.luce)}<small>${c.kwh == null ? "--" : c.kwh.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kWh</small></span>
+        <b>${fhEur(c.tot)}${conOre ? `<small>${ore(n(o))}</small>` : ""}</b></div>`;
+      };
+      return `<div class="fks-peltab luce">
+        <div class="fks-ptr testa"><span></span><small>pellet</small><small>corrente</small><small>totale</small></div>
+        ${righe.map(cella).join("")}
+        <div class="fks-ptnota">Corrente a ${fhEur(n(pl.prezzo_kwh), 3)}/kWh, tutta quella della presa (anche accensione e raffreddamento).${conOre ? " Sotto il totale: ore con la fiamma accesa." : ""}</div></div>`;
+    }
     const cella = ([t, k, o, sotto]) => `<div class="fks-ptr${t === "Totale" ? " tot" : ""}"><span class="fks-ptn">${t}${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</span>
       <b>${kg(n(k))} kg</b><span>${eur(n(k))}</span>${conOre ? `<span>${ore(n(o))}</span>` : ""}</div>`;
     return `<div class="fks-peltab${conOre ? " ore" : ""}">
       <div class="fks-ptr testa"><span></span><small>pellet</small><small>spesa</small>${conOre ? "<small>accesa</small>" : ""}</div>
       ${righe.map(cella).join("")}</div>`;
+  }
+
+  // Corrente della stufa (09/12/26 sera): regola.pellet.kwh_oggi/_settimana/_mese/
+  // _totale (contatori kWh della presa) + prezzo_kwh (aiutante €/kWh).
+  _pelConLuce(pl) {
+    const z = pl && pl.prezzo_kwh && this._hass.states[pl.prezzo_kwh];
+    return !!(z && isFinite(Number(z.state)) && (pl.kwh_oggi || pl.kwh_totale));
+  }
+
+  // Euro di un periodo: pellet (kg / sacco × prezzo sacco), corrente (kWh × €/kWh), totale.
+  _pelCosti(pl, idKg, idKwh) {
+    const h = this._hass;
+    const n = id => { const s = id && h.states[id] ? h.states[id].state : null; const x = Number(s); return s !== null && s !== "" && isFinite(x) ? x : null; };
+    const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15, pk = n(pl.prezzo_kwh);
+    const kg = n(idKg), kwh = n(idKwh);
+    const pel = prezzo && kg != null ? kg / sacco * prezzo : null;
+    const luce = pk != null && kwh != null ? kwh * pk : null;
+    const tot = pel == null && luce == null ? null : (pel || 0) + (luce || 0);
+    return { kg, kwh, pel, luce, tot };
   }
 
   _pelletHTML(pl) {
@@ -14290,7 +14336,13 @@ const FK_CSS = `
   .fks-ptr.testa small{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;opacity:.55}
   .fks-ptr.tot{border-top:1px solid rgba(255,255,255,.18);padding-top:7px;opacity:1}
   .fks-ptr.tot>*{font-weight:900}
-  .fks-ptn small{display:block;font-size:10px;font-weight:700;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}  .fks-fondo{height:4px}
+  .fks-ptn small{display:block;font-size:10px;font-weight:700;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fks-peltab.luce .fks-ptr{grid-template-columns:minmax(0,1.05fr) repeat(3,minmax(0,1fr));align-items:start}
+  .fks-peltab.luce .fks-ptr:not(.testa)>span:not(.fks-ptn),.fks-peltab.luce .fks-ptr>b{font-weight:800}
+  .fks-peltab.luce .fks-ptr>b{font-weight:900}
+  .fks-peltab.luce .fks-ptr>span:not(.fks-ptn) small,.fks-peltab.luce .fks-ptr>b small{display:block;font-size:10px;font-weight:700;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fks-ptnota{font-size:10.5px;line-height:1.35;opacity:.6;padding-top:6px;white-space:normal}
+  .fks-fondo{height:4px}
   .fks-mezzo .fir-fl{display:block;height:24px;width:24px;min-width:0;border:0;background:none;padding:0;margin:0 0 2px;border-radius:0}
   .fks-mezzo .fir-fl svg{position:static;inset:auto;width:24px;height:24px;overflow:visible}
   .fir-dialrow{grid-template-columns:0 minmax(0,1fr) 0}
