@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.174.0";
+const FH_VERSION = "0.175.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -7480,6 +7480,9 @@ const FH_CSS = `
   .fh-app.vetro.chiaro .fk-rb:not(.sel){background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.16)!important}
   .fh-app.vetro.chiaro .fk-pelper>div{background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.12)!important}
   .fh-app.vetro.chiaro .fk-pelbar{background:rgba(15,23,42,.1)!important}
+  .fh-app.vetro.chiaro .fks-ptr{border-top-color:rgba(15,23,42,.09)!important}
+  .fh-app.vetro.chiaro .fks-ptr.testa{border-top-color:transparent!important}
+  .fh-app.vetro.chiaro .fks-ptr.tot{border-top-color:rgba(15,23,42,.22)!important}
   .fh-app.vetro.chiaro .fks-pm,.fh-app.vetro.chiaro .fks-tb:not(.on),.fh-app.vetro.chiaro .fks-fl:not(.sel),.fh-app.vetro.chiaro .fks-vb:not(.sel),
   .fh-app.vetro.chiaro .fks-vauto:not(.sel),.fh-app.vetro.chiaro .fks-pannello,.fh-app.vetro.chiaro .fks-pel,.fh-app.vetro.chiaro .fks-mezzo{
     background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.14)!important}
@@ -13696,8 +13699,7 @@ class FaberClima extends HTMLElement {
         ${pl.carica ? `<button type="button" class="fks-sacco" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco</button>` : ""}
       </div>
       ${ap.pel ? `<div class="fks-pelper">
-        <span>Settimana <b>${kg(sett)} kg</b>${eur(sett) ? " · " + eur(sett) : ""}</span>
-        <span>Mese <b>${kg(mese)} kg</b>${eur(mese) ? " · " + eur(mese) : ""}</span>
+        ${this._pelTabella(pl)}
         ${pl.sacchi || pl.carica ? `<span>${sacchi ? `${sacchi} ${sacchi === 1 ? "sacco" : "sacchi"} caricati${prezzo ? " · " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}` : "Nessun sacco segnato: tocca «Sacco» quando carichi"}</span>` : ""}
         ${!conSerb ? `<span>Stima dai kg/h di scheda della stufa per ogni potenza.</span>` : ""}
         ${corr != null ? `<span>${Math.abs(corr - 1) < 0.05 ? "I sacchi confermano la stima." : `Stima ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} (non applicata)`}</span>` : ""}
@@ -13848,6 +13850,37 @@ class FaberClima extends HTMLElement {
   // regola.pellet: {oggi, settimana, mese, serbatoio, ore, sacchi, prezzo,
   // sacco_kg, carica (script), correzione}. Tutti sensori/aiutanti di HA: la
   // card legge e basta; il tasto «Sacco caricato» chiama lo script.
+  // 09/12/26: tabella kg · euro · ore accesa per oggi, settimana, mese e
+  // «Totale dal …» (Cristian: «ore accese totali, pellet totale e euro»).
+  // Chiavi: oggi/settimana/mese/totale (kg), ore_oggi/ore_settimana/ore_mese/
+  // ore_totali (h, solo mentre brucia), dal ("AAAA-MM-GG", inizio del conteggio).
+  _pelTabella(pl) {
+    const h = this._hass, v = id => (id && h.states[id] ? h.states[id].state : null);
+    const n = id => { const s = v(id); const x = Number(s); return s !== null && s !== "" && isFinite(x) ? x : null; };
+    const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15;
+    const kg = x => x == null ? "--" : x.toLocaleString("it-IT", { minimumFractionDigits: x > 0 && x < 1 ? 2 : 1, maximumFractionDigits: x > 0 && x < 1 ? 2 : 1 });
+    const eur = x => prezzo && x != null ? (x / sacco * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : "--";
+    const ore = x => {
+      if (x == null) return "--";
+      let hh = Math.floor(x), mm = Math.round((x - hh) * 60);
+      if (mm === 60) { hh += 1; mm = 0; }
+      return hh ? `${hh} h ${String(mm).padStart(2, "0")}` : `${mm} min`;
+    };
+    const conOre = !!(pl.ore_oggi || pl.ore_settimana || pl.ore_mese || pl.ore_totali);
+    let dal = "";
+    if (pl.dal) {
+      const d = new Date(pl.dal + "T12:00:00");
+      if (!isNaN(d)) { const g = d.getDate(); dal = `${g === 8 || g === 11 ? "dall'" : "dal "}${g} ${d.toLocaleDateString("it-IT", { month: "long" })}`; }
+    }
+    const righe = [["Oggi", pl.oggi, pl.ore_oggi], ["Settimana", pl.settimana, pl.ore_settimana], ["Mese", pl.mese, pl.ore_mese]];
+    if (pl.totale || pl.ore_totali) righe.push(["Totale", pl.totale, pl.ore_totali, dal]);
+    const cella = ([t, k, o, sotto]) => `<div class="fks-ptr${t === "Totale" ? " tot" : ""}"><span class="fks-ptn">${t}${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</span>
+      <b>${kg(n(k))} kg</b><span>${eur(n(k))}</span>${conOre ? `<span>${ore(n(o))}</span>` : ""}</div>`;
+    return `<div class="fks-peltab${conOre ? " ore" : ""}">
+      <div class="fks-ptr testa"><span></span><small>pellet</small><small>spesa</small>${conOre ? "<small>accesa</small>" : ""}</div>
+      ${righe.map(cella).join("")}</div>`;
+  }
+
   _pelletHTML(pl) {
     const h = this._hass, v = id => (id && h.states[id] ? h.states[id].state : null);
     const n = id => { const x = Number(v(id)); return isFinite(x) && v(id) !== null && v(id) !== "" ? x : null; };
@@ -13863,7 +13896,8 @@ class FaberClima extends HTMLElement {
     const corrTxt = corr == null ? "" : Math.abs(corr - 1) < 0.05 ? "I sacchi caricati confermano la stima."
       : `Dai sacchi caricati la stima sembra ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} sui kg/h (non applicata).`;
     return `<div class="fk-regr fk-pel"><div class="fk-reglab">Pellet &middot; stima</div>
-      <div class="fk-pelper">${per.map(([t, x]) => `<div><small>${t}</small><b>${kg(x)}<i>kg</i></b>${euro(x) ? `<em>${euro(x)}</em>` : ""}</div>`).join("")}</div>
+      ${pl.totale || pl.ore_oggi || pl.ore_totali ? this._pelTabella(pl)
+        : `<div class="fk-pelper">${per.map(([t, x]) => `<div><small>${t}</small><b>${kg(x)}<i>kg</i></b>${euro(x) ? `<em>${euro(x)}</em>` : ""}</div>`).join("")}</div>`}
       ${pl.serbatoio ? `<div class="fk-pelserb"><div class="fk-pelbar"><span style="width:${perc.toFixed(0)}%"></span></div>
         <div class="fk-peltxt"><b>${liv == null ? "--" : "≈ " + kg(liv) + " kg"}</b> nel serbatoio${oreTxt ? ` &middot; ${oreTxt}` : ""}</div></div>` : ""}
       ${pl.sacchi || pl.carica ? `<div class="fk-pelsacchi"><span>${sacchi == null ? "" : !sacchi ? "Nessun sacco segnato: tocca il tasto quando carichi" : `${sacchi} ${sacchi === 1 ? "sacco caricato" : "sacchi caricati"}${prezzo ? " &middot; " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}`}</span>
@@ -14247,7 +14281,16 @@ const FK_CSS = `
   .fks-sacco ha-icon{--mdc-icon-size:17px}
   .fks-pelper{display:flex;flex-direction:column;gap:5px;padding:4px 4px 0;font-size:12px;font-weight:700;opacity:.85}
   .fks-pelper b{font-weight:900}
-  .fks-fondo{height:4px}
+  .fks-peltab{display:flex;flex-direction:column;gap:0;font-variant-numeric:tabular-nums}
+  .fks-ptr{display:grid;grid-template-columns:minmax(0,1.15fr) repeat(2,minmax(0,1fr));gap:6px;align-items:baseline;padding:5px 0;border-top:1px solid rgba(255,255,255,.07)}
+  .fks-peltab.ore .fks-ptr{grid-template-columns:minmax(0,1.15fr) repeat(3,minmax(0,1fr))}
+  .fks-ptr>*{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+  .fks-ptr>.fks-ptn{text-align:left;font-weight:800}
+  .fks-ptr.testa{border-top:0;padding:0 0 2px}
+  .fks-ptr.testa small{font-size:9.5px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;opacity:.55}
+  .fks-ptr.tot{border-top:1px solid rgba(255,255,255,.18);padding-top:7px;opacity:1}
+  .fks-ptr.tot>*{font-weight:900}
+  .fks-ptn small{display:block;font-size:10px;font-weight:700;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}  .fks-fondo{height:4px}
   .fks-mezzo .fir-fl{display:block;height:24px;width:24px;min-width:0;border:0;background:none;padding:0;margin:0 0 2px;border-radius:0}
   .fks-mezzo .fir-fl svg{position:static;inset:auto;width:24px;height:24px;overflow:visible}
   .fir-dialrow{grid-template-columns:0 minmax(0,1fr) 0}
