@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.173.2";
+const FH_VERSION = "0.174.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13678,18 +13678,28 @@ class FaberClima extends HTMLElement {
       const yv = 30 - 22 * perc;
       const oggi = n(pl.oggi), sett = n(pl.settimana), mese = n(pl.mese), sacchi = n(pl.sacchi);
       const corr = n(pl.correzione);
-      pelHTML = `<div class="fks-pel">
-        <svg class="fks-silo" viewBox="0 0 24 34"><defs><clipPath id="fksclip${this._uidSilo || (this._uidSilo = Math.random().toString(36).slice(2, 7))}"><path d="M3 4h18v20l-9 8-9-8z"/></clipPath></defs>
+      // 09/12/26: senza «serbatoio» nella config (Cristian: «devo controllare il
+      // consumo, non capire quanti sacchi mettere») niente silo e niente ore:
+      // in grande il consumo di oggi con gli euro, sotto settimana e mese.
+      const conSerb = !!pl.serbatoio;
+      const silo = conSerb ? `<svg class="fks-silo" viewBox="0 0 24 34"><defs><clipPath id="fksclip${this._uidSilo || (this._uidSilo = Math.random().toString(36).slice(2, 7))}"><path d="M3 4h18v20l-9 8-9-8z"/></clipPath></defs>
           <rect x="0" y="${yv.toFixed(1)}" width="24" height="34" clip-path="url(#fksclip${this._uidSilo})" class="fks-silo-p"/>
-          <path d="M3 4h18v20l-9 8-9-8z" class="fks-silo-c"/></svg>
-        <button type="button" class="fks-peltxt" data-stog="pel"><b>${liv == null ? "--" : kg(liv) + " kg"}${ore && liv ? ` · circa ${Math.round(ore)} h` : ""}</b>
-          <small>oggi ${kg(oggi)} kg${eur(oggi) ? " · " + eur(oggi) : ""} <ha-icon icon="mdi:chevron-${ap.pel ? "up" : "down"}"></ha-icon></small></button>
+          <path d="M3 4h18v20l-9 8-9-8z" class="fks-silo-c"/></svg>` : `<ha-icon class="fks-pelico" icon="mdi:fire"></ha-icon>`;
+      const titolo = conSerb ? `${liv == null ? "--" : kg(liv) + " kg"}${ore && liv ? ` · circa ${Math.round(ore)} h` : ""}`
+        : `Oggi ${kg(oggi)} kg${eur(oggi) ? " · " + eur(oggi) : ""}`;
+      const sotto = conSerb ? `oggi ${kg(oggi)} kg${eur(oggi) ? " · " + eur(oggi) : ""}`
+        : `settimana ${kg(sett)} kg · mese ${kg(mese)} kg`;
+      pelHTML = `<div class="fks-pel">
+        ${silo}
+        <button type="button" class="fks-peltxt" data-stog="pel"><b>${titolo}</b>
+          <small>${sotto} <ha-icon icon="mdi:chevron-${ap.pel ? "up" : "down"}"></ha-icon></small></button>
         ${pl.carica ? `<button type="button" class="fks-sacco" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco</button>` : ""}
       </div>
       ${ap.pel ? `<div class="fks-pelper">
         <span>Settimana <b>${kg(sett)} kg</b>${eur(sett) ? " · " + eur(sett) : ""}</span>
         <span>Mese <b>${kg(mese)} kg</b>${eur(mese) ? " · " + eur(mese) : ""}</span>
-        <span>${sacchi ? `${sacchi} ${sacchi === 1 ? "sacco" : "sacchi"} caricati${prezzo ? " · " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}` : "Nessun sacco segnato: tocca «Sacco» quando carichi"}</span>
+        ${pl.sacchi || pl.carica ? `<span>${sacchi ? `${sacchi} ${sacchi === 1 ? "sacco" : "sacchi"} caricati${prezzo ? " · " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}` : "Nessun sacco segnato: tocca «Sacco» quando carichi"}</span>` : ""}
+        ${!conSerb ? `<span>Stima dai kg/h di scheda della stufa per ogni potenza.</span>` : ""}
         ${corr != null ? `<span>${Math.abs(corr - 1) < 0.05 ? "I sacchi confermano la stima." : `Stima ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} (non applicata)`}</span>` : ""}
       </div>` : ""}`;
     }
@@ -13854,10 +13864,10 @@ class FaberClima extends HTMLElement {
       : `Dai sacchi caricati la stima sembra ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} sui kg/h (non applicata).`;
     return `<div class="fk-regr fk-pel"><div class="fk-reglab">Pellet &middot; stima</div>
       <div class="fk-pelper">${per.map(([t, x]) => `<div><small>${t}</small><b>${kg(x)}<i>kg</i></b>${euro(x) ? `<em>${euro(x)}</em>` : ""}</div>`).join("")}</div>
-      <div class="fk-pelserb"><div class="fk-pelbar"><span style="width:${perc.toFixed(0)}%"></span></div>
-        <div class="fk-peltxt"><b>${liv == null ? "--" : "≈ " + kg(liv) + " kg"}</b> nel serbatoio${oreTxt ? ` &middot; ${oreTxt}` : ""}</div></div>
-      <div class="fk-pelsacchi"><span>${sacchi == null ? "" : !sacchi ? "Nessun sacco segnato: tocca il tasto quando carichi" : `${sacchi} ${sacchi === 1 ? "sacco caricato" : "sacchi caricati"}${prezzo ? " &middot; " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}`}</span>
-        ${pl.carica ? `<button type="button" class="fk-rb txt fk-pelbtn" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco caricato (+${kg(sacco)} kg)</button>` : ""}</div>
+      ${pl.serbatoio ? `<div class="fk-pelserb"><div class="fk-pelbar"><span style="width:${perc.toFixed(0)}%"></span></div>
+        <div class="fk-peltxt"><b>${liv == null ? "--" : "≈ " + kg(liv) + " kg"}</b> nel serbatoio${oreTxt ? ` &middot; ${oreTxt}` : ""}</div></div>` : ""}
+      ${pl.sacchi || pl.carica ? `<div class="fk-pelsacchi"><span>${sacchi == null ? "" : !sacchi ? "Nessun sacco segnato: tocca il tasto quando carichi" : `${sacchi} ${sacchi === 1 ? "sacco caricato" : "sacchi caricati"}${prezzo ? " &middot; " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}`}</span>
+        ${pl.carica ? `<button type="button" class="fk-rb txt fk-pelbtn" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco caricato (+${kg(sacco)} kg)</button>` : ""}</div>` : ""}
       ${corrTxt ? `<div class="fk-regnota">${fhEsc(corrTxt)}</div>` : ""}
     </div>`;
   }
@@ -14225,6 +14235,7 @@ const FK_CSS = `
   .fks-nota{font-size:11.5px;font-weight:700;opacity:.72;line-height:1.4}
   .fks-pel{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:16px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09)}
   .fks-silo{width:24px;height:34px;flex:0 0 auto}
+  .fks-pelico{--mdc-icon-size:24px;flex:0 0 auto;color:#ff8a4c}
   .fks-silo-p{fill:#c98a3e}
   .fks-silo-c{fill:none;stroke:currentColor;stroke-width:1.6;opacity:.6}
   .fks-peltxt{flex:1;min-width:0;text-align:left;cursor:pointer;font:inherit;color:inherit;background:none;border:0;padding:0}
