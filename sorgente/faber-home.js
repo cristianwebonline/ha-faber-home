@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.178.0";
+const FH_VERSION = "0.178.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13932,7 +13932,7 @@ class FaberClima extends HTMLElement {
       return `<div class="fks-peltab luce">
         <div class="fks-ptr testa"><span></span><small>pellet</small><small>corrente</small><small>totale</small></div>
         ${righe.map(cella).join("")}
-        <div class="fks-ptnota">${gg ? "<b>Tocca una riga</b> per il racconto della giornata. " : ""}Corrente a ${fhEur(n(pl.prezzo_kwh), 3)}/kWh, tutta quella della presa (anche accensione e raffreddamento).${conOre ? " Sotto il totale: ore con la fiamma accesa." : ""}</div>${prz}</div>`;
+        <div class="fks-ptnota">${gg ? "<b>Tocca una riga</b> per il racconto della giornata. " : ""}${pl.prezzo_kg ? `Pellet: ogni kg al prezzo di quando è bruciato (adesso ${fhEur(n(pl.prezzo_kg))}/kg). ` : ""}Corrente a ${fhEur(n(pl.prezzo_kwh), 3)}/kWh, tutta quella della presa (anche accensione e raffreddamento).${conOre ? " Sotto il totale: ore con la fiamma accesa." : ""}</div>${prz}</div>`;
     }
     const cella = ([t, k, o, sotto]) => `<div class="fks-ptr${t === "Totale" ? " tot" : ""}"><span class="fks-ptn">${t}${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</span>
       <b>${kg(n(k))} kg</b><span>${eur(k)}</span>${conOre ? `<span>${ore(n(o))}</span>` : ""}</div>`;
