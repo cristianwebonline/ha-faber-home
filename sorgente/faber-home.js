@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.176.0";
+const FH_VERSION = "0.177.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -164,6 +164,25 @@ function fhEur(x, cifre) {
   if (x == null || !isFinite(x)) return "--";
   const d = cifre || 2;
   return x.toLocaleString("it-IT", { style: "currency", currency: "EUR", minimumFractionDigits: d, maximumFractionDigits: d });
+}
+// Kg all'italiana: sotto 1 kg due decimali, se no uno (cifre = decimali fissi).
+function fhKg(x, cifre) {
+  if (x == null || !isFinite(x)) return "--";
+  const d = cifre != null ? cifre : (x > 0 && x < 1 ? 2 : 1);
+  return x.toLocaleString("it-IT", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+// «dall'8 dicembre», «dal 9 dicembre».
+function fhDal(d) {
+  const g = d.getDate();
+  return (g === 8 || g === 11 ? "dall'" : "dal ") + g + " " + d.toLocaleDateString("it-IT", { month: "long" });
+}
+// Durata da millisecondi: «45 s», «12 min», «3 h 39».
+function fhDurata(ms) {
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + " s";
+  const mi = Math.round(s / 60);
+  if (mi < 60) return mi + " min";
+  return Math.floor(mi / 60) + " h " + String(mi % 60).padStart(2, "0");
 }
 function fhUid(p) { return (p || "id") + Math.random().toString(36).slice(2, 8); }
 
@@ -7531,6 +7550,14 @@ const FH_CSS = `
      prima restavano col fondo scuro della notte ma ereditavano le variabili
      scure del giorno (--fh-c-muted, --fh-c-soft, --fh-c-warn), finendo
      scuro su scuro e illeggibili. Qui si schiariscono come gli altri fogli. */
+  /* Giornata della stufa (10/12/26), di giorno: bordi e fondi scuri trasparenti, sala blu scuro. */
+  .fh-app.chiaro .fsd-nb,.fh-app.chiaro .fsd-tile,.fh-app.chiaro .fsd-gg{background:rgba(15,23,42,.05)!important;border-color:rgba(15,23,42,.13)!important}
+  .fh-app.chiaro .fsd-sala{stroke:#0b6bcb}
+  .fh-app.chiaro .fsd-testa{background:#fbfaf7;box-shadow:0 8px 12px -10px rgba(15,23,42,.18)}
+  .fh-app.chiaro .fsd-leg i.l.sala{border-top-color:#0b6bcb}
+  .fh-app.chiaro .fsd-bar path{fill:#e8620f}
+  .fh-app.chiaro .fsd-bar.tocco path{fill:#b3400e}
+  .fh-app.chiaro .fk-scrim.fsd .fsd-modal{border-bottom-color:transparent}
   .fh-app.chiaro .fk-scrim{background:rgba(228,235,242,.72)!important}
   .fh-app.chiaro .fk-modal{
     background:#fbfaf7!important;
@@ -13888,10 +13915,12 @@ class FaberClima extends HTMLElement {
     // 09/12/26 sera: con la corrente (kwh_* + prezzo_kwh) le colonne sono tre
     // somme in euro: PELLET · CORRENTE · TOTALE; sotto, piccoli, kg, kWh e ore.
     const conLuce = this._pelConLuce(pl);
+    // 10/12/26: con la storia (totale kg + consumo) ogni riga apre la giornata / l'elenco dei giorni.
+    const gg = !!(pl.totale && pl.consumo);
     if (conLuce) {
       const cella = ([t, k, o, sotto, w]) => {
         const c = this._pelCosti(pl, k, w);
-        return `<div class="fks-ptr${t === "Totale" ? " tot" : ""}"><span class="fks-ptn">${t}${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</span>
+        return `<div class="fks-ptr${t === "Totale" ? " tot" : ""}${gg ? " gg" : ""}"${gg ? ` data-pelgg="${t.toLowerCase()}" role="button" tabindex="0"` : ""}><span class="fks-ptn">${t}${gg ? `<ha-icon icon="mdi:chevron-right"></ha-icon>` : ""}${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</span>
         <span>${fhEur(c.pel)}<small>${kg(c.kg)} kg</small></span>
         <span>${fhEur(c.luce)}<small>${c.kwh == null ? "--" : c.kwh.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kWh</small></span>
         <b>${fhEur(c.tot)}${conOre ? `<small>${ore(n(o))}</small>` : ""}</b></div>`;
@@ -13899,7 +13928,7 @@ class FaberClima extends HTMLElement {
       return `<div class="fks-peltab luce">
         <div class="fks-ptr testa"><span></span><small>pellet</small><small>corrente</small><small>totale</small></div>
         ${righe.map(cella).join("")}
-        <div class="fks-ptnota">Corrente a ${fhEur(n(pl.prezzo_kwh), 3)}/kWh, tutta quella della presa (anche accensione e raffreddamento).${conOre ? " Sotto il totale: ore con la fiamma accesa." : ""}</div></div>`;
+        <div class="fks-ptnota">${gg ? "<b>Tocca una riga</b> per il racconto della giornata. " : ""}Corrente a ${fhEur(n(pl.prezzo_kwh), 3)}/kWh, tutta quella della presa (anche accensione e raffreddamento).${conOre ? " Sotto il totale: ore con la fiamma accesa." : ""}</div></div>`;
     }
     const cella = ([t, k, o, sotto]) => `<div class="fks-ptr${t === "Totale" ? " tot" : ""}"><span class="fks-ptn">${t}${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</span>
       <b>${kg(n(k))} kg</b><span>${eur(n(k))}</span>${conOre ? `<span>${ore(n(o))}</span>` : ""}</div>`;
@@ -13925,6 +13954,526 @@ class FaberClima extends HTMLElement {
     const luce = pk != null && kwh != null ? kwh * pk : null;
     const tot = pel == null && luce == null ? null : (pel || 0) + (luce || 0);
     return { kg, kwh, pel, luce, tot };
+  }
+
+  // =============================================== GIORNATA DELLA STUFA (10/12/26)
+  // Cristian: «cliccando su Oggi mi dà tutti i dettagli di come si è comportata
+  // la stufa: il consumo maggiore e in quale fascia oraria, e la storia delle
+  // temperature». Tutto dalla storia di HA, calcolato qui all'apertura: UNA
+  // richiesta per giorno (history, in cache), più le statistiche orarie per
+  // l'elenco dei giorni. Niente inventato: se un dato manca lo si scrive.
+  // Chiavi usate: climate, temp, energy (kWh presa), presa; regola.potenza/
+  // ventola/modo/acceso; regola.pellet.totale (kg da sempre), .consumo (kg/h,
+  // > 0 = brucia), .tetto (regola «non insistere», facoltativo), .dal.
+  _ggEnt() {
+    const c = this._cfg, r = c.regola || {}, pl = r.pellet || {};
+    return { clima: c.climate, sala: c.temp, pot: r.potenza, ven: r.ventola, modo: r.modo, acc: r.acceso,
+      cons: pl.consumo, kg: pl.totale, kwh: c.energy, presa: c.presa, tetto: pl.tetto };
+  }
+  _ggDal() {
+    const pl = (this._cfg.regola || {}).pellet || {};
+    const d = pl.dal ? new Date(pl.dal + "T00:00:00") : null;
+    return d && !isNaN(d) ? d : null;
+  }
+  _ggKey(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  _ggOggi() { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }
+
+  _ggApri(cosa) {
+    this._ggChiudi();
+    const scrim = document.createElement("div");
+    scrim.className = "fk-scrim fsd";
+    scrim.innerHTML = `<div class="fk-modal fsd-modal"><div class="fsd-maniglia"></div><div class="fk-mbody fsd-body"></div></div>`;
+    scrim.addEventListener("click", e => { if (e.target === scrim) this._ggChiudi(); });
+    // Fuori dalla ha-card (vedi _openDettagli): il position:fixed copre lo schermo.
+    this.appendChild(scrim);
+    this._gg = { scrim, body: scrim.querySelector(".fsd-body"), lista: null, giro: 0 };
+    if (cosa === "oggi") this._ggGiorno(this._ggOggi());
+    else this._ggLista(cosa);
+  }
+  _ggChiudi() { if (this._gg) { this._gg.scrim.remove(); this._gg = null; } }
+
+  _ggTesta(titolo, sotto, nav) {
+    return `<div class="fsd-testa">
+      <div class="fk-mh"><div class="fk-mt">${titolo}${sotto ? `<small>${sotto}</small>` : ""}</div>
+        <button type="button" class="fk-mx" data-ggx aria-label="Chiudi">&#10005;</button></div>${nav || ""}</div>`;
+  }
+  _ggTocchiTesta() {
+    const g = this._gg; if (!g) return;
+    const x = g.body.querySelector("[data-ggx]");
+    if (x) x.addEventListener("click", () => this._ggChiudi());
+  }
+
+  // ----------------------------------------------------------- elenco dei giorni
+  async _ggStat() {
+    const dal = this._ggDal(), e = this._ggEnt();
+    if (!dal || !e.kg) return {};
+    if (this._ggSt && Date.now() - this._ggSt.ts < 300000) return this._ggSt.giorni;
+    const ids = [e.kg, e.kwh].filter(Boolean);
+    const res = await this._hass.callWS({ type: "recorder/statistics_during_period", start_time: dal.toISOString(),
+      end_time: new Date().toISOString(), statistic_ids: ids, period: "hour", types: ["change"] });
+    const giorni = {};
+    let primo = null;
+    ((res && res[e.kg]) || []).forEach(r => {
+      const k = this._ggKey(new Date(r.start)), v = Number(r.change) || 0;
+      if (primo == null || r.start < primo) primo = r.start;
+      (giorni[k] || (giorni[k] = { kg: 0, kwh: 0 })).kg += v > 0 && v < 10 ? v : 0;
+    });
+    // La corrente si conta da quando si conta il pellet (come la tabella).
+    if (e.kwh) ((res && res[e.kwh]) || []).forEach(r => {
+      if (primo == null || r.start < primo) return;
+      const k = this._ggKey(new Date(r.start)), v = Number(r.change) || 0;
+      (giorni[k] || (giorni[k] = { kg: 0, kwh: 0 })).kwh += v > 0 && v < 5 ? v : 0;
+    });
+    this._ggSt = { ts: Date.now(), giorni };
+    return giorni;
+  }
+
+  async _ggLista(cosa) {
+    const g = this._gg; if (!g) return;
+    g.lista = cosa;
+    const giro = ++g.giro;
+    const oggi = this._ggOggi(), dal = this._ggDal() || oggi;
+    let da = new Date(dal), titolo = "Tutti i giorni";
+    if (cosa === "settimana") { const l = new Date(oggi); l.setDate(l.getDate() - ((l.getDay() + 6) % 7)); if (l > da) da = l; titolo = "Questa settimana"; }
+    if (cosa === "mese") { const m = new Date(oggi.getFullYear(), oggi.getMonth(), 1); if (m > da) da = m; titolo = oggi.toLocaleDateString("it-IT", { month: "long" }); titolo = titolo[0].toUpperCase() + titolo.slice(1); }
+    const sotto = `${fhDal(da)} · tocca un giorno per il racconto`;
+    g.body.innerHTML = this._ggTesta(fhEsc(titolo), fhEsc(sotto)) + `<div class="fsd-attesa">Leggo i consumi…</div>`;
+    this._ggTocchiTesta();
+    let st = {};
+    try { st = await this._ggStat(); } catch (err) { st = null; }
+    if (!this._gg || this._gg.giro !== giro) return;
+    const pl = this._cfg.regola.pellet, h = this._hass;
+    const n = id => { const s = id && h.states[id] ? h.states[id].state : null; const x = Number(s); return s !== null && s !== "" && isFinite(x) ? x : null; };
+    const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15, pk = n(pl.prezzo_kwh);
+    const righe = [];
+    for (let d = new Date(oggi); d >= da; d.setDate(d.getDate() - 1)) {
+      const k = this._ggKey(d), oggiE = k === this._ggKey(oggi);
+      // Oggi: le statistiche orarie non hanno ancora l'ora in corso, si usano i contatori di oggi.
+      const v = oggiE ? { kg: n(pl.oggi), kwh: n(pl.kwh_oggi) } : st && st[k] ? st[k] : null;
+      const pel = v && v.kg != null && prezzo ? v.kg / sacco * prezzo : null;
+      const luce = v && v.kwh != null && pk != null ? v.kwh * pk : null;
+      const tot = pel == null && luce == null ? null : (pel || 0) + (luce || 0);
+      const nome = oggiE ? "Oggi" : d.toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" });
+      righe.push(`<button type="button" class="fsd-gg" data-gg="${k}">
+        <span><b>${fhEsc(nome)}</b><small>${v && v.kg != null ? fhKg(v.kg) + " kg" : "dati non disponibili"}${v && v.kwh != null ? " · " + v.kwh.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " kWh" : ""}</small></span>
+        <b>${fhEur(tot)}</b><ha-icon icon="mdi:chevron-right"></ha-icon></button>`);
+    }
+    g.body.innerHTML = this._ggTesta(fhEsc(titolo), fhEsc(sotto))
+      + (st === null ? `<div class="fsd-nota">Non riesco a leggere le statistiche di Home Assistant: riprova fra poco.</div>` : "")
+      + `<div class="fsd-lista">${righe.join("")}</div>
+      <div class="fsd-nota">Prezzi di oggi: pellet ${fhEur(prezzo)} ogni ${fhKg(sacco)} kg${pk != null ? `, corrente ${fhEur(pk, 3)}/kWh` : ""}. Il conteggio parte ${this._ggDal() ? fhDal(this._ggDal()) : "dall'inizio"}.</div>`;
+    this._ggTocchiTesta();
+    g.body.querySelectorAll("[data-gg]").forEach(b => b.addEventListener("click", () => {
+      fhVibra(6);
+      const [y, m, dd] = b.dataset.gg.split("-").map(Number);
+      this._ggGiorno(new Date(y, m - 1, dd));
+    }));
+  }
+
+  // -------------------------------------------------------------- la giornata
+  async _ggStoria(g0) {
+    const k = this._ggKey(g0), cache = this._ggCache || (this._ggCache = {});
+    const fine = new Date(g0); fine.setDate(fine.getDate() + 1);
+    const inCorso = Date.now() < fine.getTime();
+    const c = cache[k];
+    if (c && (!inCorso || Date.now() - c.ts < 120000)) return c.res;
+    const e = this._ggEnt();
+    const ids = [...new Set([e.clima, e.sala, e.pot, e.ven, e.modo, e.acc, e.cons, e.kg, e.kwh, e.presa, e.tetto].filter(Boolean))];
+    const res = await this._hass.callWS({ type: "history/history_during_period", start_time: g0.toISOString(),
+      end_time: (inCorso ? new Date() : fine).toISOString(), entity_ids: ids,
+      minimal_response: false, no_attributes: false, significant_changes_only: true });
+    cache[k] = { ts: Date.now(), res };
+    return res;
+  }
+
+  async _ggGiorno(g0) {
+    const g = this._gg; if (!g) return;
+    const giro = ++g.giro;
+    const oggi = this._ggOggi(), dal = this._ggDal();
+    g.giorno = g0;
+    const titolo = this._ggTitolo(g0);
+    const nav = this._ggNav(g0);
+    g.body.innerHTML = this._ggTesta(titolo.t, titolo.s, nav) + `<div class="fsd-attesa">Leggo la storia della giornata…</div>`;
+    this._ggTocchiTesta(); this._ggTocchiNav();
+    let res, st = null;
+    try {
+      [res, st] = await Promise.all([this._ggStoria(g0), this._ggKey(g0) === this._ggKey(oggi) ? Promise.resolve(null) : this._ggStat().catch(() => null)]);
+    } catch (err) {
+      if (!this._gg || this._gg.giro !== giro) return;
+      g.body.innerHTML = this._ggTesta(titolo.t, titolo.s, nav) + `<div class="fsd-nota">Non riesco a leggere la storia da Home Assistant (${fhEsc((err && err.message) || "errore")}). Riprova fra poco.</div>`;
+      this._ggTocchiTesta(); this._ggTocchiNav();
+      return;
+    }
+    if (!this._gg || this._gg.giro !== giro) return;
+    let html;
+    try {
+      const m = this._ggCalcola(g0, res);
+      html = this._ggHTML(m, st);
+    } catch (err) {
+      console.error("faber-clima giornata", err);
+      html = `<div class="fsd-nota">Errore nel calcolo della giornata: ${fhEsc((err && err.message) || err)}</div>`;
+    }
+    g.body.innerHTML = this._ggTesta(titolo.t, titolo.s, nav) + html;
+    this._ggTocchiTesta(); this._ggTocchiNav();
+    g.body.querySelectorAll("[data-ggh]").forEach(b => b.addEventListener("click", () => {
+      const cap = g.body.querySelector(".fsd-barcap");
+      g.body.querySelectorAll("[data-ggh]").forEach(x => x.classList.toggle("tocco", x === b));
+      if (cap) cap.textContent = b.dataset.ggt;
+    }));
+    void dal;
+  }
+
+  _ggTitolo(g0) {
+    const oggi = this._ggOggi(), ieri = new Date(oggi); ieri.setDate(ieri.getDate() - 1);
+    let t = g0.toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
+    t = t[0].toUpperCase() + t.slice(1);
+    const k = this._ggKey(g0);
+    const s = k === this._ggKey(oggi) ? "oggi, fino ad adesso" : k === this._ggKey(ieri) ? "ieri" : "";
+    return { t: fhEsc(t), s: fhEsc(s) };
+  }
+  _ggNav(g0) {
+    const oggi = this._ggOggi(), dal = this._ggDal();
+    const prima = new Date(g0); prima.setDate(prima.getDate() - 1);
+    const dopo = new Date(g0); dopo.setDate(dopo.getDate() + 1);
+    const puoPrima = !dal || prima >= dal, puoDopo = dopo <= oggi;
+    const nomeG = d => d.toLocaleDateString("it-IT", { weekday: "short", day: "numeric" });
+    return `<div class="fsd-nav">
+      <button type="button" class="fsd-nb" data-ggnav="-1" ${puoPrima ? "" : "disabled"}><ha-icon icon="mdi:chevron-left"></ha-icon>${puoPrima ? fhEsc(nomeG(prima)) : "prima no"}</button>
+      ${this._gg && this._gg.lista ? `<button type="button" class="fsd-nb el" data-ggel><ha-icon icon="mdi:format-list-bulleted"></ha-icon>Elenco</button>` : ""}
+      <button type="button" class="fsd-nb dx" data-ggnav="1" ${puoDopo ? "" : "disabled"}>${puoDopo ? fhEsc(nomeG(dopo)) : "dopo no"}<ha-icon icon="mdi:chevron-right"></ha-icon></button></div>`;
+  }
+  _ggTocchiNav() {
+    const g = this._gg; if (!g) return;
+    g.body.querySelectorAll("[data-ggnav]").forEach(b => b.addEventListener("click", () => {
+      if (b.disabled) return;
+      fhVibra(6);
+      const d = new Date(g.giorno); d.setDate(d.getDate() + Number(b.dataset.ggnav));
+      this._ggGiorno(d);
+    }));
+    const el = g.body.querySelector("[data-ggel]");
+    if (el) el.addEventListener("click", () => { fhVibra(6); this._ggLista(g.lista); });
+  }
+
+  // Il calcolo: storia -> righe del racconto, ore, temperature, riassunto.
+  _ggCalcola(g0, res) {
+    const e = this._ggEnt(), pl = this._cfg.regola.pellet, h = this._hass;
+    const t0 = g0.getTime();
+    const fineD = new Date(g0); fineD.setDate(fineD.getDate() + 1);
+    const tFine = fineD.getTime(), adesso = Date.now();
+    const t1 = Math.min(tFine, adesso), inCorso = adesso < tFine;
+    // Formato compresso di HA: s = stato, a = attributi, lu = aggiornato (secondi).
+    const serie = id => (((res && id && res[id]) || []).map(r => ({
+      t: (r.lu !== undefined ? r.lu : (r.lc || 0)) * 1000, s: r.s !== undefined ? r.s : r.state, a: r.a || r.attributes || null,
+    })).filter(p => isFinite(p.t)).sort((a, b) => a.t - b.t));
+    const S = { cl: serie(e.clima), sala: serie(e.sala), pot: serie(e.pot), ven: serie(e.ven), modo: serie(e.modo),
+      acc: serie(e.acc), cons: serie(e.cons), kg: serie(e.kg), kwh: serie(e.kwh), presa: serie(e.presa), tetto: serie(e.tetto) };
+    const at = (s, t) => { let lo = 0, hi = s.length - 1, v = null; while (lo <= hi) { const m = (lo + hi) >> 1; if (s[m].t <= t) { v = s[m]; lo = m + 1; } else hi = m - 1; } return v; };
+    const num = p => { if (!p || p.s == null || p.s === "") return null; const x = Number(p.s); return isFinite(x) ? x : null; };
+    const salaA = t => {
+      let v = num(at(S.sala, t));
+      if (v == null && !e.sala) { const c = at(S.cl, t); v = c && c.a && isFinite(Number(c.a.current_temperature)) ? Number(c.a.current_temperature) : null; }
+      return v;
+    };
+    const volA = t => { const c = at(S.cl, t); return c && c.s !== "unavailable" && c.a && c.a.temperature != null && isFinite(Number(c.a.temperature)) ? Number(c.a.temperature) : null; };
+    const kgInizio = S.kg.length ? S.kg[0].t : null;
+    // Il contatore appena nato parte da «unknown» e poi 0,01…: prima del primo numero vale 0.
+    const kgPrimoNum = S.kg.find(p => num(p) != null);
+    const kgA = t => {
+      if (kgInizio == null || t < kgInizio) return null;
+      const v = num(at(S.kg, t));
+      return v == null && S.kg[0] && num(S.kg[0]) == null && (!kgPrimoNum || t < kgPrimoNum.t) ? 0 : v;
+    };
+    const kgTra = (a, b) => {
+      if (kgInizio == null || b <= kgInizio) return null;
+      const va = kgA(Math.max(a, kgInizio)), vb = kgA(b);
+      if (va == null || vb == null) return null;
+      const d = vb - va; return d < 0 ? null : d;
+    };
+    const kwhTra = (a, b) => {
+      if (!e.kwh) return null;
+      const a2 = kgInizio != null ? Math.max(a, kgInizio) : a; if (b <= a2) return null;
+      const va = num(at(S.kwh, a2)), vb = num(at(S.kwh, b));
+      if (va == null || vb == null) return null;
+      const d = vb - va; return d < 0 || d > 20 ? null : d;
+    };
+    // Brucia = consumo > 0. Per il racconto si tolgono gli sfarfallii sotto il minuto (accensione).
+    const intBrucia = [];
+    { let ini = null;
+      for (const p of S.cons) { const v = num(p), on = v != null && v > 0;
+        if (on && ini == null) ini = p.t; else if (!on && ini != null) { intBrucia.push([ini, p.t]); ini = null; } }
+      if (ini != null) intBrucia.push([ini, t1]); }
+    const oreFiamma = intBrucia.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, t1) - Math.max(a, t0)), 0);
+    const intLunghi = intBrucia.filter(([a, b]) => b - a >= 60000);
+    const bruciaA = t => intLunghi.some(([a, b]) => a <= t && t < b);
+    const stato = t => {
+      const c = at(S.cl, t), a = at(S.acc, t), pr = at(S.presa, t), v = at(S.ven, t), m = at(S.modo, t);
+      return { clima: c ? c.s : null, vol: volA(t), acc: a ? a.s : null, presa: pr ? pr.s : null, pot: num(at(S.pot, t)),
+        ven: v ? v.s : null, modo: m ? m.s : null, brucia: bruciaA(t), tetto: num(at(S.tetto, t)), sala: salaA(t) };
+    };
+
+    // Momenti in cui qualcosa cambia (non la temperatura: quella ha le sue righe).
+    const tempi = new Set();
+    [S.cl, S.acc, S.presa, S.pot, S.ven, S.modo, S.tetto].forEach(s => s.forEach(p => { if (p.t > t0 && p.t <= t1) tempi.add(p.t); }));
+    intLunghi.forEach(([a, b]) => { if (a > t0 && a <= t1) tempi.add(a); if (b > t0 && b < t1) tempi.add(b); });
+    // Voluta raggiunta: la sala arriva alla voluta col termostato acceso.
+    let sotto = null;
+    const arrivi = new Set();
+    for (const p of S.sala) {
+      if (p.t < t0 || p.t > t1) continue;
+      const v = num(p), vol = volA(p.t), c = at(S.cl, p.t);
+      if (v == null || vol == null || !c || c.s !== "heat") { sotto = null; continue; }
+      if (v >= vol && sotto === true) { tempi.add(p.t); arrivi.add(p.t); }
+      sotto = v < vol;
+    }
+    const lista = [...tempi].sort((a, b) => a - b);
+    // Raggruppa i cambi a meno di 20 s l'uno dall'altro (es. voluta e poi fiamma).
+    const gruppi = [];
+    for (const t of lista) { const ul = gruppi[gruppi.length - 1]; if (ul && t - ul.a <= 20000) { ul.b = t; ul.tt.push(t); } else gruppi.push({ a: t, b: t, tt: [t] }); }
+
+    const f1 = v => (Math.round(v * 10) / 10).toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const gr = v => v == null ? "--" : f1(v) + "°";
+    const grV = v => v == null ? "--" : (Number.isInteger(v) ? String(v) : f1(v)) + "°";
+    const venN = v => v === "Auto" ? "auto" : v;
+    const righe = [];
+    const s0 = stato(t0);
+    {
+      let tx;
+      if (s0.acc === "on") tx = `già accesa dalla sera prima${s0.pot != null ? `: fiamma ${s0.pot}` : ""}${s0.ven ? `, ventola ${venN(s0.ven)}` : ""} · sala ${gr(s0.sala)}${s0.vol != null && s0.clima === "heat" ? ` · voluta ${grV(s0.vol)}` : ""}`;
+      else tx = `stufa spenta · sala ${gr(s0.sala)}${s0.presa === "off" ? " · presa staccata" : ""}`;
+      righe.push({ t: t0, testo: tx, st: s0 });
+    }
+    for (const gp of gruppi) {
+      const p = stato(gp.a - 1), n = stato(gp.b);
+      const pz = [];
+      let tipo = "";
+      if (p.presa !== n.presa && n.presa) pz.push(n.presa === "on" ? "corrente alla stufa (presa accesa)" : n.presa === "off" ? "presa staccata" : "presa non raggiungibile");
+      const clCambia = p.clima !== n.clima && n.clima;
+      if (p.acc !== n.acc && n.acc === "on") {
+        tipo = "acc";
+        pz.push(`${p.clima === "heat" && n.clima === "heat" ? "il termostato la riaccende" : "accesa"} · sala ${gr(n.sala)}${n.vol != null ? ` · voluta ${grV(n.vol)}` : ""}`);
+      } else if (p.acc !== n.acc && n.acc === "off") {
+        tipo = "spe";
+        pz.push(n.clima === "heat" ? `voluta raggiunta: il termostato la spegne · sala ${gr(n.sala)}` : `spenta${clCambia && n.clima === "off" ? " (termostato su spento)" : ""} · sala ${gr(n.sala)}`);
+      } else if (clCambia) {
+        pz.push(n.clima === "off" ? "termostato spento" : n.clima === "heat" ? "termostato acceso" : n.clima === "unavailable" ? "termostato non raggiungibile" : "termostato " + n.clima);
+      }
+      const volCambia = p.vol != null && n.vol != null && p.vol !== n.vol && tipo !== "acc";
+      const potCambia = p.pot !== n.pot && n.pot != null && tipo !== "spe";
+      const venCambia = p.ven !== n.ven && n.ven != null && tipo !== "spe";
+      if (p.modo !== n.modo && n.modo) pz.push(`modo ${n.modo}`);
+      if (potCambia || (venCambia && tipo === "acc")) {
+        let s = tipo === "acc" || p.pot == null ? `fiamma ${n.pot}` : n.pot > p.pot ? `sale a fiamma ${n.pot}` : `scende a fiamma ${n.pot}`;
+        if (venCambia || tipo === "acc") s += `, ventola ${venN(n.ven)}`;
+        const tettoGiu = p.tetto != null && n.tetto != null && n.tetto < p.tetto;
+        if (tipo === "acc") s = (n.modo === "Auto" ? "la casa sceglie " : "") + s;
+        else if (volCambia) s = `voluta a ${grV(n.vol)} → ${s}`;
+        else if (tettoGiu) s = `«non insistere»: la sala saliva poco, ${s}`;
+        else if (n.modo === "Auto" && n.acc === "on" && n.vol != null && n.sala != null) s += ` (${n.vol - n.sala > 0 ? `mancava ${f1(n.vol - n.sala)}°` : `sala ${gr(n.sala)}, voluta ${grV(n.vol)}`})`;
+        else if (n.modo && n.modo !== "Auto") s += " (a mano)";
+        if (n.acc !== "on" && tipo !== "acc") s += " · a stufa spenta: solo impostata";
+        pz.push(s);
+      } else {
+        if (volCambia) pz.push(`voluta a ${grV(n.vol)}`);
+        if (venCambia) pz.push(`ventola ${venN(n.ven)}`);
+      }
+      if (p.tetto != null && n.tetto != null && n.tetto < p.tetto && !potCambia) pz.push(`«non insistere»: fiamma massima ${n.tetto}`);
+      if (!p.brucia && n.brucia && n.acc === "on") {
+        if (!S.cons.length || S.cons[0].t >= gp.a - 1000) pz.push(`da qui si conta il pellet (fiamma ${n.pot}, ventola ${venN(n.ven)})`);
+        else {
+          // Durata dell'accensione: dall'ultima accensione a qui.
+          const ultAcc = [...righe].reverse().find(r => r.tipo === "acc");
+          pz.push(`fiamma presa${ultAcc ? ` (accensione ${fhDurata(gp.a - ultAcc.t)})` : ""}: fiamma ${n.pot}, ventola ${venN(n.ven)}`);
+        }
+      }
+      if (p.brucia && !n.brucia && n.acc === "on") pz.push("consumo a zero (fiamma non contata)");
+      // Cambi andati e tornati nello stesso gruppo (es. voluta 22° per 12 s e di nuovo 21°).
+      if (!pz.length && gp.tt.length > 1) {
+        const tv = gp.tt.filter(t => S.cl.some(q => q.t === t) && volA(t) !== volA(t - 1));
+        const vols = [...new Set(tv.map(t => volA(t)).filter(v => v != null && v !== n.vol))];
+        if (vols.length && tv.length > 1) pz.push(`voluta a ${vols.map(grV).join(", ")} per ${fhDurata(tv[tv.length - 1] - tv[0])} e di nuovo ${grV(n.vol)}`);
+      }
+      // La sala arriva alla voluta.
+      const arr = gp.tt.find(t => arrivi.has(t));
+      if (arr != null) { const sv = num(at(S.sala, arr)); if (sv != null) pz.push(`sala a ${gr(sv)}: voluta raggiunta`); }
+      if (!pz.length) continue;
+      righe.push({ t: gp.a, testo: pz.join(" · "), st: n, tipo });
+    }
+    // Durata e consumi di ogni tratto (fino alla riga dopo).
+    for (let i = 0; i < righe.length; i++) {
+      const r = righe[i], fine = i + 1 < righe.length ? righe[i + 1].t : t1;
+      r.fine = fine; r.dur = fine - r.t; r.kg = kgTra(r.t, fine); r.kwh = kwhTra(r.t, fine);
+    }
+    // Raffiche di cambi corti (3 o più, ognuno sotto i 3 minuti): una riga sola.
+    const corte = [];
+    for (let i = 0; i < righe.length; i++) {
+      let j = i;
+      while (j < righe.length && righe[j].dur < 180000 && righe[j].tipo !== "acc" && righe[j].tipo !== "spe" && i > 0) j++;
+      if (j - i >= 3) {
+        const pezzi = righe.slice(i, j), ult = pezzi[pezzi.length - 1];
+        const somma = k => pezzi.reduce((s, x) => x[k] == null ? s : (s == null ? 0 : s) + x[k], null);
+        corte.push({ t: pezzi[0].t, fine: ult.fine, dur: ult.fine - pezzi[0].t, kg: somma("kg"), kwh: somma("kwh"), st: ult.st,
+          testo: `${pezzi.length} cambi in ${fhDurata(ult.fine - pezzi[0].t)} (l'ultimo: ${ult.testo})` });
+        i = j - 1;
+      } else corte.push(righe[i]);
+    }
+    const fineSala = salaA(t1);
+    // Kg per ora.
+    const ore = [];
+    for (let i = 0; i < 24; i++) {
+      const a = new Date(g0); a.setHours(i, 0, 0, 0);
+      const b = new Date(g0); b.setHours(i + 1, 0, 0, 0);
+      ore.push(a.getTime() >= t1 ? null : kgTra(a.getTime(), Math.min(b.getTime(), t1)));
+    }
+    const conKg = ore.filter(x => x != null && x > 0.01).length;
+    let fascia = null;
+    if (conKg) {
+      const W = Math.min(3, conKg);
+      for (let i = 0; i + W <= 24; i++) {
+        const s = ore.slice(i, i + W).reduce((x, y) => x + (y || 0), 0);
+        if (!fascia || s > fascia.kg + 1e-9) fascia = { da: i, a: i + W, kg: s };
+      }
+    }
+    // Temperature (per il grafico) e buchi.
+    const punti = [], buchi = [];
+    let bIni = null;
+    const primoSala = at(S.sala, t0);
+    const salaPts = (primoSala ? [{ ...primoSala, t: t0 }] : []).concat(S.sala.filter(p => p.t > t0 && p.t <= t1));
+    for (const p of salaPts) {
+      const v = num(p);
+      if (v == null) { if (bIni == null) bIni = p.t; punti.push(null); }
+      else { if (bIni != null) { if (p.t - bIni >= 600000) buchi.push([bIni, p.t]); bIni = null; } punti.push({ t: p.t, v }); }
+    }
+    if (bIni != null && t1 - bIni >= 600000) buchi.push([bIni, t1]);
+    if (!salaPts.length) buchi.push([t0, t1]);
+    const vol = [];
+    { const tt = [t0, ...S.cl.filter(p => p.t > t0 && p.t <= t1).map(p => p.t)];
+      for (const t of tt) { const c = at(S.cl, t); vol.push({ t, v: c && c.s === "heat" ? volA(t) : null }); } }
+    // Striscia della fiamma: pezzi fra tutti i cambi.
+    const strisce = [];
+    { const bordi = [t0, ...lista, ...intBrucia.flat().filter(t => t > t0 && t < t1), t1].sort((a, b) => a - b);
+      for (let i = 0; i + 1 < bordi.length; i++) {
+        const a = bordi[i], b = bordi[i + 1]; if (b <= a) continue;
+        const s = stato((a + b) / 2);
+        const br = intBrucia.some(([x, y]) => x <= (a + b) / 2 && (a + b) / 2 < y);
+        const liv = s.acc === "on" ? (br ? (s.pot || 1) : 0) : -1;
+        const ul = strisce[strisce.length - 1];
+        if (ul && ul.liv === liv) ul.b = b; else strisce.push({ a, b, liv });
+      } }
+    // Riassunto.
+    const accensioni = [];
+    { let prec = at(S.acc, t0);
+      for (const p of S.acc) { if (p.t <= t0 || p.t > t1) continue;
+        if (p.s === "on" && (!prec || prec.s !== "on")) { const dopo = S.acc.find(x => x.t > p.t); if (!dopo || dopo.t - p.t >= 60000) accensioni.push(p.t); }
+        prec = p; } }
+    const primaAcc = s0.acc === "on" ? t0 : accensioni[0];
+    const partenza = primaAcc != null ? { t: primaAcc, v: salaA(primaAcc) } : { t: t0, v: salaA(t0) };
+    let massima = null;
+    for (const q of punti) if (q && (primaAcc == null || q.t >= primaAcc) && (!massima || q.v > massima.v)) massima = q;
+    const kgTot = kgTra(t0, t1), kwhTot = kwhTra(t0, t1);
+    const sommaKg = corte.reduce((s, r) => r.kg == null ? s : s + r.kg, 0);
+    const n = id => { const s = id && h.states[id] ? h.states[id].state : null; const x = Number(s); return s !== null && s !== "" && isFinite(x) ? x : null; };
+    return { g0, t0, t1, tFine, inCorso, righe: corte, ore, fascia, punti, buchi, vol, strisce, accensioni, partenza, massima,
+      kgTot, kwhTot, sommaKg, oreFiamma, kgInizio, fineSala,
+      prezzo: n(pl.prezzo), sacco: n(pl.sacco_kg) || 15, pk: n(pl.prezzo_kwh), kgOggiSens: n(pl.oggi) };
+  }
+
+  _ggHTML(m, st) {
+    const FUOCO = ["#ffc24a", "#ffa63d", "#ff8a33", "#ff6a2a", "#f04a24"];
+    const eurKg = kg => kg != null && m.prezzo ? kg / m.sacco * m.prezzo : null;
+    const eurW = kwh => kwh != null && m.pk != null ? kwh * m.pk : null;
+    const somma = (a, b) => a == null && b == null ? null : (a || 0) + (b || 0);
+    const hm = t => new Date(t).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    const f1 = v => (Math.round(v * 10) / 10).toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+    const kwhF = v => v.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const tot = somma(eurKg(m.kgTot), eurW(m.kwhTot));
+    const nessunPellet = m.kgInizio == null;
+    // ----- riassunto
+    const tile = (lab, val, sotto) => `<div class="fsd-tile"><small>${lab}</small><b>${val}</b>${sotto ? `<span>${sotto}</span>` : ""}</div>`;
+    const riass = `<div class="fsd-riass">
+      <div class="fsd-big"><b>${fhEur(tot)}</b><span>${m.kgTot != null ? fhKg(m.kgTot) + " kg di pellet" : "pellet non contato"}${m.kwhTot != null ? ` · ${kwhF(m.kwhTot)} kWh` : ""}</span>
+        <small>pellet ${fhEur(eurKg(m.kgTot))} + corrente ${fhEur(eurW(m.kwhTot))}</small></div>
+      <div class="fsd-tiles">
+        ${tile("Fiamma", m.oreFiamma ? fhDurata(m.oreFiamma) : "spenta", m.kgTot && m.oreFiamma ? `${f1(m.kgTot / (m.oreFiamma / 3600000))} kg/h medi` : "")}
+        ${tile("Accensioni", String(m.accensioni.length), m.accensioni.length ? m.accensioni.map(hm).join(", ") : (m.righe[0] && m.righe[0].st.acc === "on" ? "accesa da ieri" : ""))}
+        ${tile(m.accensioni.length || (m.righe[0] && m.righe[0].st.acc === "on") ? "Partenza" : "Sala", m.partenza.v != null ? f1(m.partenza.v) + "°" : "--", "alle " + hm(m.partenza.t))}
+        ${tile("Massima", m.massima ? f1(m.massima.v) + "°" : "--", m.massima ? "alle " + hm(m.massima.t) : "")}
+      </div></div>`;
+    // ----- racconto
+    const colore = s => s.acc === "on" ? (s.brucia && s.pot ? FUOCO[Math.max(0, Math.min(4, s.pot - 1))] : "#9aa6b2") : "transparent";
+    const righe = m.righe.map((r, i) => {
+      const e = somma(eurKg(r.kg), eurW(r.kwh));
+      const det = [r.dur >= 1000 ? fhDurata(r.dur) : "", r.kg != null && r.kg >= 0.005 ? fhKg(r.kg) + " kg" : "", e != null && e >= 0.005 ? fhEur(e) : ""].filter(Boolean).join(" · ");
+      return `<div class="fsd-riga${i === 0 ? " primo" : ""}" style="--fsd-c:${colore(r.st)}"><span class="fsd-ora">${i === 0 ? "00:00" : hm(r.t)}</span>
+        <div class="fsd-txt"><span>${fhEsc(r.testo)}</span>${det ? `<small>${fhEsc(det)}</small>` : ""}</div></div>`;
+    }).join("") + `<div class="fsd-riga ultima"><span class="fsd-ora">${m.inCorso ? hm(m.t1) : "24:00"}</span>
+        <div class="fsd-txt"><span>${m.inCorso ? "adesso" : "fine giornata"} · sala ${m.fineSala != null ? f1(m.fineSala) + "°" : "--"}</span></div></div>`;
+    const note = [];
+    if (nessunPellet) note.push("Il pellet di questo giorno non è stato contato (il contatore non c'era ancora).");
+    else if (m.kgInizio > m.t0 + 60000) note.push(`Il pellet si conta solo dalle ${hm(m.kgInizio)}: prima il contatore non c'era.`);
+    m.buchi.forEach(([a, b]) => note.push(`Temperatura della sala non disponibile dalle ${hm(a)} alle ${b >= m.tFine ? "24:00" : hm(b)}.`));
+    // Conti che tornano: somma dei tratti = contatore del giorno (e il contatore di oggi / le statistiche).
+    let conti = "";
+    if (m.kgTot != null) {
+      const ok = Math.abs(m.sommaKg - m.kgTot) < 0.02;
+      const altro = m.inCorso && m.kgOggiSens != null ? ` · contatore «oggi» ${fhKg(m.kgOggiSens, 2)} kg`
+        : st && st[this._ggKey(m.g0)] ? ` · statistiche di HA ${fhKg(st[this._ggKey(m.g0)].kg, 2)} kg` : "";
+      conti = `Somma dei tratti ${fhKg(m.sommaKg, 2)} kg ${ok ? "=" : "≠"} contatore del giorno ${fhKg(m.kgTot, 2)} kg${altro}.`;
+    }
+    // ----- ore (barre)
+    const W = 340, X0 = 22, PW = 314, bw = PW / 24;
+    const maxKg = Math.max(0.1, ...m.ore.map(x => x || 0));
+    const fx = m.fascia;
+    const barre = m.ore.map((kg, i) => {
+      if (kg == null || kg <= 0.004) return "";
+      const hh = Math.max(3, kg / maxKg * 74), x = X0 + i * bw + 1, y = 84 - hh;
+      const forte = fx && i >= fx.da && i < fx.a;
+      const e = eurKg(kg);
+      const tt = `${String(i).padStart(2, "0")}:00–${String(i + 1).padStart(2, "0")}:00 · ${fhKg(kg)} kg${e != null ? " · " + fhEur(e) : ""}`;
+      return `<g data-ggh data-ggt="${fhEsc(tt)}" class="fsd-bar${forte ? " forte" : ""}"><rect x="${(X0 + i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="88" class="fsd-hit"/>
+        <path d="M${x.toFixed(1)} 84V${(y + 3).toFixed(1)}q0-3 3-3h${(bw - 8).toFixed(1)}q3 0 3 3V84z"/></g>`;
+    }).join("");
+    const etX = [0, 6, 12, 18, 24].map(o => `<text x="${(X0 + o * bw).toFixed(1)}" y="100" class="fsd-ax" text-anchor="${o === 0 ? "start" : o === 24 ? "end" : "middle"}">${o}</text>`).join("");
+    const picco = m.ore.reduce((b, kg, i) => kg != null && (b == null || kg > m.ore[b]) ? i : b, null);
+    const etPicco = picco != null && m.ore[picco] > 0.004 ? `<text x="${(X0 + picco * bw + bw / 2).toFixed(1)}" y="${(84 - Math.max(3, m.ore[picco] / maxKg * 74) - 4).toFixed(1)}" class="fsd-val" text-anchor="middle">${fhKg(m.ore[picco])}</text>` : "";
+    const svgOre = `<svg class="fsd-svg" viewBox="0 0 ${W} 104" role="img" aria-label="Pellet bruciato ora per ora">
+      <line x1="${X0}" x2="${X0 + PW}" y1="84.5" y2="84.5" class="fsd-base"/>${barre}${etPicco}${etX}</svg>`;
+    const fasciaTxt = fx && fx.kg > 0.01 ? `Il grosso fra le ${fx.da} e le ${fx.a}: <b>${fhKg(fx.kg)} kg</b>${m.kgTot ? ` (${Math.round(fx.kg / m.kgTot * 100)}% del giorno)` : ""}${eurKg(fx.kg) != null ? ` · ${fhEur(eurKg(fx.kg))}` : ""}.` : "Nessun consumo di pellet in questa giornata.";
+    // ----- temperature
+    const vals = m.punti.filter(Boolean).map(p => p.v).concat(m.vol.filter(v => v.v != null).map(v => v.v));
+    let tMin = vals.length ? Math.floor(Math.min(...vals) - 0.3) : 15, tMax = vals.length ? Math.ceil(Math.max(...vals) + 0.3) : 22;
+    if (tMax - tMin < 4) { const c = (tMax + tMin) / 2; tMin = Math.floor(c - 2); tMax = Math.ceil(c + 2); }
+    const Y0 = 6, PH = 104, xT = t => X0 + (t - m.t0) / (m.tFine - m.t0) * PW, yT = v => Y0 + (tMax - v) / (tMax - tMin) * PH;
+    const passo = tMax - tMin > 10 ? 4 : 2;
+    let griglia = "";
+    for (let v = Math.ceil(tMin / passo) * passo; v <= tMax; v += passo)
+      griglia += `<line x1="${X0}" x2="${X0 + PW}" y1="${yT(v).toFixed(1)}" y2="${yT(v).toFixed(1)}" class="fsd-grid"/><text x="${X0 - 4}" y="${(yT(v) + 3).toFixed(1)}" class="fsd-ax" text-anchor="end">${v}°</text>`;
+    let dSala = "", su = false;
+    m.punti.forEach(p => { if (!p) { su = false; return; } dSala += `${su ? "L" : "M"}${xT(p.t).toFixed(1)} ${yT(p.v).toFixed(1)}`; su = true; });
+    const ultP = [...m.punti].reverse().find(Boolean);
+    if (ultP && m.punti[m.punti.length - 1]) dSala += `L${xT(m.t1).toFixed(1)} ${yT(ultP.v).toFixed(1)}`;
+    let dVol = "", vsu = false;
+    m.vol.forEach((p, i) => {
+      const fine = i + 1 < m.vol.length ? m.vol[i + 1].t : m.t1;
+      if (p.v == null) { vsu = false; return; }
+      dVol += `${vsu ? "L" : "M"}${xT(p.t).toFixed(1)} ${yT(p.v).toFixed(1)}H${xT(fine).toFixed(1)}`; vsu = true;
+    });
+    const YS = Y0 + PH + 8;
+    const strisce = m.strisce.filter(s => s.liv >= 0).map(s => `<rect x="${xT(s.a).toFixed(1)}" y="${YS}" width="${Math.max(0.8, xT(s.b) - xT(s.a)).toFixed(1)}" height="10" rx="2"
+      style="fill:${s.liv === 0 ? "#9aa6b2" : FUOCO[Math.max(0, Math.min(4, s.liv - 1))]}"/>`).join("");
+    const etXT = [0, 6, 12, 18, 24].map(o => `<text x="${(X0 + o * PW / 24).toFixed(1)}" y="${YS + 24}" class="fsd-ax" text-anchor="${o === 0 ? "start" : o === 24 ? "end" : "middle"}">${o}</text>`).join("");
+    const ora = m.inCorso ? `<line x1="${xT(m.t1).toFixed(1)}" x2="${xT(m.t1).toFixed(1)}" y1="${Y0}" y2="${YS + 10}" class="fsd-ora-l"/>` : "";
+    const svgT = `<svg class="fsd-svg" viewBox="0 0 ${W} ${YS + 28}" role="img" aria-label="Temperatura della sala, voluta e fiamma">
+      ${griglia}<rect x="${X0}" y="${YS}" width="${PW}" height="10" rx="2" class="fsd-sfondo"/>${strisce}
+      ${dVol ? `<path d="${dVol}" class="fsd-vol"/>` : ""}${dSala ? `<path d="${dSala}" class="fsd-sala"/>` : ""}${ora}${etXT}</svg>`;
+    const leg = `<div class="fsd-leg"><span><i class="l sala"></i>sala</span><span><i class="l vol"></i>voluta</span>
+      <span><i class="q" style="background:#9aa6b2"></i>accensione</span><span>fiamma ${[1, 2, 3, 4, 5].map(k => `<i class="q" style="background:${FUOCO[k - 1]}"></i>`).join("")} 1→5</span></div>`;
+    return `${riass}
+      <div class="fsd-sez"><div class="fsd-lab">Com'è andata</div><div class="fsd-racc">${righe}</div>
+        ${note.length ? `<div class="fsd-nota">${note.map(fhEsc).join("<br>")}</div>` : ""}</div>
+      <div class="fsd-sez"><div class="fsd-lab">Pellet ora per ora</div><div class="fsd-frase">${fasciaTxt}</div>${svgOre}
+        <div class="fsd-barcap">Tocca una barra per vedere quell'ora.</div></div>
+      <div class="fsd-sez"><div class="fsd-lab">Temperature e fiamma</div>${svgT}${leg}</div>
+      <div class="fsd-nota">${conti ? fhEsc(conti) + "<br>" : ""}Prezzi di oggi: pellet ${fhEur(m.prezzo)} ogni ${fhKg(m.sacco)} kg${m.pk != null ? `, corrente ${fhEur(m.pk, 3)}/kWh` : ""}. Kg dai kg/h di scheda della stufa per ogni fiamma.</div>`;
   }
 
   _pelletHTML(pl) {
@@ -13991,6 +14540,10 @@ class FaberClima extends HTMLElement {
         fhToast("Timer NON impostato: " + ((e && e.message) || "errore"), true);
       }
       this._imp = null; this._render();
+    }));
+    // 10/12/26: righe della tabella pellet -> giornata (Oggi) o elenco dei giorni.
+    this._body.querySelectorAll("[data-pelgg]").forEach(b => b.addEventListener("click", () => {
+      fhVibra(6); this._ggApri(b.dataset.pelgg);
     }));
     const bSacco = this._body.querySelector("[data-rsacco]");
     if (bSacco && r.pellet && r.pellet.carica) bSacco.addEventListener("click", () => {
@@ -14342,6 +14895,83 @@ const FK_CSS = `
   .fks-peltab.luce .fks-ptr>b{font-weight:900}
   .fks-peltab.luce .fks-ptr>span:not(.fks-ptn) small,.fks-peltab.luce .fks-ptr>b small{display:block;font-size:10px;font-weight:700;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .fks-ptnota{font-size:10.5px;line-height:1.35;opacity:.6;padding-top:6px;white-space:normal}
+
+  /* Giornata della stufa (10/12/26): righe della tabella toccabili + foglio dal basso. */
+  .fks-ptr.gg{cursor:pointer;-webkit-tap-highlight-color:transparent;border-radius:8px}
+  .fks-ptr.gg:active{background:rgba(255,138,76,.12)}
+  .fks-ptn ha-icon{--mdc-icon-size:14px;opacity:.5;vertical-align:-2px;margin-left:1px}
+  .fk-scrim.fsd{align-items:flex-end;padding:0;animation:fsd-velo .2s ease}
+  .fk-scrim.fsd .fsd-modal{max-width:560px;max-height:92vh;max-height:92dvh;border-radius:24px 24px 0 0;border-bottom:0;
+    animation:fsd-su .3s cubic-bezier(.2,.8,.2,1);overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom)}
+  @media (min-width:700px){.fk-scrim.fsd{align-items:center;padding:16px}.fk-scrim.fsd .fsd-modal{border-radius:24px;border-bottom:1px solid rgba(255,255,255,.14);max-height:88vh}}
+  @keyframes fsd-su{from{transform:translateY(40%);opacity:.4}to{transform:none;opacity:1}}
+  @keyframes fsd-velo{from{opacity:0}to{opacity:1}}
+  .fsd-maniglia{width:38px;height:5px;border-radius:3px;background:currentColor;opacity:.22;margin:8px auto 0}
+  .fsd-body{gap:12px;padding-top:6px}
+  .fsd-testa{position:sticky;top:0;z-index:2;background:#161a22;box-shadow:0 8px 12px -10px rgba(0,0,0,.5);margin:-6px -15px 0;padding:6px 15px 8px;display:flex;flex-direction:column;gap:8px}
+  .fsd-testa .fk-mt{font-size:17px;line-height:1.2}
+  .fsd-testa .fk-mt small{display:block;font-size:12px;font-weight:700;opacity:.6;margin-top:2px}
+  .fsd-nav{display:flex;gap:8px}
+  .fsd-nb{flex:1;display:flex;align-items:center;justify-content:center;gap:2px;min-height:36px;padding:0 8px;border-radius:12px;cursor:pointer;
+    font:inherit;font-size:13px;font-weight:800;color:inherit;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);white-space:nowrap}
+  .fsd-nb.el{flex:0 0 auto;gap:5px}
+  .fsd-nb ha-icon{--mdc-icon-size:18px}
+  .fsd-nb:disabled{opacity:.3;cursor:default}
+  .fsd-attesa{padding:30px 0;text-align:center;font-size:13px;font-weight:700;opacity:.6}
+  .fsd-riass{display:flex;flex-direction:column;gap:10px}
+  .fsd-big{display:flex;flex-direction:column;gap:2px}
+  .fsd-big b{font-size:34px;font-weight:900;letter-spacing:-.02em;line-height:1.05;font-variant-numeric:tabular-nums}
+  .fsd-big span{font-size:14px;font-weight:800}
+  .fsd-big small{font-size:12px;font-weight:700;opacity:.6}
+  .fsd-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  @media (min-width:520px){.fsd-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
+  .fsd-tile{min-width:0;padding:9px 11px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.09);display:flex;flex-direction:column;gap:1px}
+  .fsd-tile small{font-size:10.5px;font-weight:800;text-transform:uppercase;letter-spacing:.05em;opacity:.55}
+  .fsd-tile b{font-size:19px;font-weight:900;font-variant-numeric:tabular-nums}
+  .fsd-tile span{font-size:11.5px;font-weight:700;opacity:.65;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fsd-sez{display:flex;flex-direction:column;gap:8px;padding-top:4px}
+  .fsd-lab{font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.07em;opacity:.55}
+  .fsd-racc{display:flex;flex-direction:column}
+  .fsd-riga{display:grid;grid-template-columns:44px minmax(0,1fr);gap:10px;position:relative;padding:0 0 10px}
+  .fsd-riga::before{content:"";position:absolute;left:52px;top:4px;bottom:-4px;width:4px;border-radius:2px;background:var(--fsd-c);opacity:.95}
+  .fsd-riga::after{content:"";position:absolute;left:50px;top:3px;width:8px;height:8px;border-radius:50%;background:currentColor;opacity:.5}
+  .fsd-riga.ultima::before{display:none}
+  .fsd-ora{font-size:13px;font-weight:900;font-variant-numeric:tabular-nums;padding-top:0}
+  .fsd-txt{display:flex;flex-direction:column;gap:2px;padding-left:12px;min-width:0}
+  .fsd-txt span{font-size:13.5px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+  .fsd-txt small{font-size:11.5px;font-weight:800;opacity:.6;font-variant-numeric:tabular-nums}
+  .fsd-frase{font-size:13px;font-weight:700;line-height:1.4}
+  .fsd-frase b{font-weight:900}
+  .fsd-svg{width:100%;height:auto;display:block;overflow:visible}
+  .fsd-svg text{font:700 9.5px system-ui,-apple-system,sans-serif;fill:currentColor}
+  .fsd-ax{opacity:.55}
+  .fsd-val{font-weight:900!important}
+  .fsd-base{stroke:currentColor;opacity:.25;stroke-width:1}
+  .fsd-grid{stroke:currentColor;opacity:.1;stroke-width:1}
+  .fsd-hit{fill:transparent;cursor:pointer}
+  .fsd-bar path{fill:#ff8a33;opacity:.45}
+  .fsd-bar.forte path{opacity:1}
+  .fsd-bar.tocco path{opacity:1;fill:#ffc24a}
+  .fsd-barcap{font-size:12px;font-weight:800;opacity:.7;min-height:16px;font-variant-numeric:tabular-nums}
+  .fsd-sfondo{fill:currentColor;opacity:.07}
+  .fsd-sala{fill:none;stroke:#7cc4ff;stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round}
+  .fsd-vol{fill:none;stroke:currentColor;opacity:.6;stroke-width:1.6;stroke-dasharray:5 4}
+  .fsd-ora-l{stroke:currentColor;opacity:.35;stroke-dasharray:2 3}
+  .fsd-leg{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11.5px;font-weight:800;opacity:.8}
+  .fsd-leg span{display:flex;align-items:center;gap:4px}
+  .fsd-leg i{display:inline-block}
+  .fsd-leg i.l{width:16px;height:0;border-top:2.2px solid #7cc4ff}
+  .fsd-leg i.l.vol{border-top:2px dashed currentColor;opacity:.7}
+  .fsd-leg i.q{width:10px;height:10px;border-radius:2px}
+  .fsd-nota{font-size:11.5px;line-height:1.45;font-weight:600;opacity:.65}
+  .fsd-lista{display:flex;flex-direction:column;gap:6px}
+  .fsd-gg{display:grid;grid-template-columns:minmax(0,1fr) auto 20px;align-items:center;gap:8px;padding:11px 10px 11px 13px;border-radius:14px;cursor:pointer;
+    font:inherit;color:inherit;text-align:left;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.05)}
+  .fsd-gg span{display:flex;flex-direction:column;min-width:0}
+  .fsd-gg span b{font-size:14px;font-weight:900;text-transform:capitalize}
+  .fsd-gg small{font-size:11.5px;font-weight:700;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fsd-gg>b{font-size:15px;font-weight:900;font-variant-numeric:tabular-nums}
+  .fsd-gg ha-icon{--mdc-icon-size:18px;opacity:.45}
   .fks-fondo{height:4px}
   .fks-mezzo .fir-fl{display:block;height:24px;width:24px;min-width:0;border:0;background:none;padding:0;margin:0 0 2px;border-radius:0}
   .fks-mezzo .fir-fl svg{position:static;inset:auto;width:24px;height:24px;overflow:visible}
