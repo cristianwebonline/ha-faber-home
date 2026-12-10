@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.177.0";
+const FH_VERSION = "0.178.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -7508,6 +7508,7 @@ const FH_CSS = `
   .fh-app.vetro.chiaro .fks-ptr{border-top-color:rgba(15,23,42,.09)!important}
   .fh-app.vetro.chiaro .fks-ptr.testa{border-top-color:transparent!important}
   .fh-app.vetro.chiaro .fks-ptr.tot{border-top-color:rgba(15,23,42,.22)!important}
+  .fh-app.vetro.chiaro .fks-pprz.mod .fks-pprzv{color:#c2531a}
   .fh-app.vetro.chiaro .fks-pm,.fh-app.vetro.chiaro .fks-tb:not(.on),.fh-app.vetro.chiaro .fks-fl:not(.sel),.fh-app.vetro.chiaro .fks-vb:not(.sel),
   .fh-app.vetro.chiaro .fks-vauto:not(.sel),.fh-app.vetro.chiaro .fks-pannello,.fh-app.vetro.chiaro .fks-pel,.fh-app.vetro.chiaro .fks-mezzo{
     background:rgba(15,23,42,.04)!important;border-color:rgba(15,23,42,.14)!important}
@@ -13706,9 +13707,11 @@ class FaberClima extends HTMLElement {
     let pelHTML = "";
     if (pl) {
       const n = id => { const v = s(id); const z = v ? Number(v.state) : NaN; return isFinite(z) ? z : null; };
-      const liv = n(pl.serbatoio), ore = n(pl.ore), sacco = n(pl.sacco_kg) || 15, prezzo = n(pl.prezzo);
+      const liv = n(pl.serbatoio), ore = n(pl.ore), sacco = n(pl.sacco_kg) || 15;
       const kg = z => z == null ? "--" : z.toLocaleString("it-IT", { minimumFractionDigits: z > 0 && z < 1 ? 2 : 1, maximumFractionDigits: z > 0 && z < 1 ? 2 : 1 });
-      const eur = z => prezzo && z != null ? (z / sacco * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : "";
+      // 10/12/26: euro dal contatore (ogni kg al prezzo che aveva), non kg × prezzo di oggi.
+      const eur = id => { const e = this._pelEuroDi(pl, id); return e == null ? "" : fhEur(e); };
+      const prSacco = this._pelPrezzoSacco(pl);
       const pieno = Math.max(sacco, 16);
       const perc = liv == null ? 0 : Math.max(0, Math.min(1, liv / pieno));
       const yv = 30 - 22 * perc;
@@ -13725,8 +13728,8 @@ class FaberClima extends HTMLElement {
       const cOggi = !conSerb && this._pelConLuce(pl) ? this._pelCosti(pl, pl.oggi, pl.kwh_oggi) : null;
       const titolo = conSerb ? `${liv == null ? "--" : kg(liv) + " kg"}${ore && liv ? ` · circa ${Math.round(ore)} h` : ""}`
         : cOggi ? `Oggi ${fhEur(cOggi.tot)} · ${kg(oggi)} kg`
-        : `Oggi ${kg(oggi)} kg${eur(oggi) ? " · " + eur(oggi) : ""}`;
-      const sotto = conSerb ? `oggi ${kg(oggi)} kg${eur(oggi) ? " · " + eur(oggi) : ""}`
+        : `Oggi ${kg(oggi)} kg${eur(pl.oggi) ? " · " + eur(pl.oggi) : ""}`;
+      const sotto = conSerb ? `oggi ${kg(oggi)} kg${eur(pl.oggi) ? " · " + eur(pl.oggi) : ""}`
         : cOggi ? `pellet ${fhEur(cOggi.pel)} + corrente ${fhEur(cOggi.luce)}`
         : `settimana ${kg(sett)} kg · mese ${kg(mese)} kg`;
       pelHTML = `<div class="fks-pel">
@@ -13737,7 +13740,7 @@ class FaberClima extends HTMLElement {
       </div>
       ${ap.pel ? `<div class="fks-pelper">
         ${this._pelTabella(pl)}
-        ${pl.sacchi || pl.carica ? `<span>${sacchi ? `${sacchi} ${sacchi === 1 ? "sacco" : "sacchi"} caricati${prezzo ? " · " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}` : "Nessun sacco segnato: tocca «Sacco» quando carichi"}</span>` : ""}
+        ${pl.sacchi || pl.carica ? `<span>${sacchi ? `${sacchi} ${sacchi === 1 ? "sacco" : "sacchi"} caricati${prSacco ? " · " + fhEur(sacchi * prSacco) : ""}` : "Nessun sacco segnato: tocca «Sacco» quando carichi"}</span>` : ""}
         ${!conSerb ? `<span>Stima dai kg/h di scheda della stufa per ogni potenza.</span>` : ""}
         ${corr != null ? `<span>${Math.abs(corr - 1) < 0.05 ? "I sacchi confermano la stima." : `Stima ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} (non applicata)`}</span>` : ""}
       </div>` : ""}`;
@@ -13894,9 +13897,10 @@ class FaberClima extends HTMLElement {
   _pelTabella(pl) {
     const h = this._hass, v = id => (id && h.states[id] ? h.states[id].state : null);
     const n = id => { const s = v(id); const x = Number(s); return s !== null && s !== "" && isFinite(x) ? x : null; };
-    const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15;
     const kg = x => x == null ? "--" : x.toLocaleString("it-IT", { minimumFractionDigits: x > 0 && x < 1 ? 2 : 1, maximumFractionDigits: x > 0 && x < 1 ? 2 : 1 });
-    const eur = x => prezzo && x != null ? (x / sacco * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : "--";
+    // 10/12/26: euro del periodo dal suo contatore (vedi _pelEuroDi).
+    const eur = id => fhEur(this._pelEuroDi(pl, id));
+    const prz = this._pelPrezzoHTML(pl);
     const ore = x => {
       if (x == null) return "--";
       let hh = Math.floor(x), mm = Math.round((x - hh) * 60);
@@ -13928,13 +13932,13 @@ class FaberClima extends HTMLElement {
       return `<div class="fks-peltab luce">
         <div class="fks-ptr testa"><span></span><small>pellet</small><small>corrente</small><small>totale</small></div>
         ${righe.map(cella).join("")}
-        <div class="fks-ptnota">${gg ? "<b>Tocca una riga</b> per il racconto della giornata. " : ""}Corrente a ${fhEur(n(pl.prezzo_kwh), 3)}/kWh, tutta quella della presa (anche accensione e raffreddamento).${conOre ? " Sotto il totale: ore con la fiamma accesa." : ""}</div></div>`;
+        <div class="fks-ptnota">${gg ? "<b>Tocca una riga</b> per il racconto della giornata. " : ""}Corrente a ${fhEur(n(pl.prezzo_kwh), 3)}/kWh, tutta quella della presa (anche accensione e raffreddamento).${conOre ? " Sotto il totale: ore con la fiamma accesa." : ""}</div>${prz}</div>`;
     }
     const cella = ([t, k, o, sotto]) => `<div class="fks-ptr${t === "Totale" ? " tot" : ""}"><span class="fks-ptn">${t}${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</span>
-      <b>${kg(n(k))} kg</b><span>${eur(n(k))}</span>${conOre ? `<span>${ore(n(o))}</span>` : ""}</div>`;
+      <b>${kg(n(k))} kg</b><span>${eur(k)}</span>${conOre ? `<span>${ore(n(o))}</span>` : ""}</div>`;
     return `<div class="fks-peltab${conOre ? " ore" : ""}">
       <div class="fks-ptr testa"><span></span><small>pellet</small><small>spesa</small>${conOre ? "<small>accesa</small>" : ""}</div>
-      ${righe.map(cella).join("")}</div>`;
+      ${righe.map(cella).join("")}${prz}</div>`;
   }
 
   // Corrente della stufa (09/12/26 sera): regola.pellet.kwh_oggi/_settimana/_mese/
@@ -13944,13 +13948,106 @@ class FaberClima extends HTMLElement {
     return !!(z && isFinite(Number(z.state)) && (pl.kwh_oggi || pl.kwh_totale));
   }
 
-  // Euro di un periodo: pellet (kg / sacco × prezzo sacco), corrente (kWh × €/kWh), totale.
+  // ------------------------------------- prezzo del pellet AL KG (10/12/26)
+  // Cristian: «voglio inserire il prezzo al kg direttamente nella card, così
+  // cambia solo quando lo cambio, lo storico rimane». Chiavi in regola.pellet:
+  // prezzo_kg (input_number €/kg, si cambia dalla card), euro_oggi/_settimana/
+  // _mese/_totale (contatori € di HA: integrale di consumo kg/h × €/kg, quindi
+  // ogni kg resta al prezzo che aveva quando è bruciato), euro (l'integrale
+  // stesso, per la giornata e l'elenco dei giorni), prezzo_prima (numero €/kg
+  // usato per i kg bruciati prima che ci fosse il contatore in euro).
+  // Senza prezzo_kg vale il modo vecchio (prezzo del sacco / kg del sacco).
+  _pelN(id) {
+    const z = id && this._hass.states[id];
+    const s = z ? z.state : null, x = Number(s);
+    return s !== null && s !== "" && isFinite(x) ? x : null;
+  }
+  // Prezzo al kg di adesso.
+  _pelPrezzoKg(pl) {
+    if (pl.prezzo_kg) return this._pelN(pl.prezzo_kg);
+    const p = this._pelN(pl.prezzo), s = this._pelN(pl.sacco_kg) || 15;
+    return p ? p / s : null;
+  }
+  _pelPrezzoSacco(pl) {
+    if (pl.prezzo_kg) { const p = this._pelN(pl.prezzo_kg); return p != null ? p * (this._pelN(pl.sacco_kg) || 15) : null; }
+    return this._pelN(pl.prezzo);
+  }
+  // Euro di un periodo, dato il sensore dei kg di quel periodo.
+  _pelEuroDi(pl, idKg) {
+    if (!idKg) return null;
+    const kg = this._pelN(idKg);
+    if (pl.prezzo_kg) {
+      const mappa = {};
+      [["oggi", "euro_oggi"], ["settimana", "euro_settimana"], ["mese", "euro_mese"], ["totale", "euro_totale"]]
+        .forEach(([k, e]) => { if (pl[k] && pl[e]) mappa[pl[k]] = pl[e]; });
+      // Con il contatore in euro si legge quello e basta: se non risponde, «--»
+      // (mai kg × prezzo di oggi, che cambierebbe i giorni passati).
+      if (mappa[idKg]) return this._pelN(mappa[idKg]);
+      const p = this._pelN(pl.prezzo_kg);
+      return p != null && kg != null ? kg * p : null;
+    }
+    const p = this._pelN(pl.prezzo), s = this._pelN(pl.sacco_kg) || 15;
+    return p && kg != null ? kg / s * p : null;
+  }
+  // Riga del prezzo sotto la tabella: − 0,47 €/kg + e, se cambiato, Annulla / Salva.
+  // Niente campo da scrivere (la card si ridisegna coi watt e chiuderebbe la tastiera).
+  _pelPrezzoHTML(pl) {
+    if (!pl.prezzo_kg) return "";
+    const ora = this._pelN(pl.prezzo_kg);
+    const bz = this._przBozza != null && this._przBozza !== ora ? this._przBozza : null;
+    const v = bz != null ? bz : ora;
+    const txt = v == null ? "--" : v.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return `<div class="fks-pprz${bz != null ? " mod" : ""}">
+      <div class="fks-pprzr"><span class="fks-pprzl">Prezzo pellet<small>${bz != null ? `prima ${fhEur(ora)}/kg` : "vale da quando lo cambi"}</small></span>
+        <button type="button" class="fks-pprzb" data-pprz="-1" aria-label="Meno un centesimo" ${ora == null ? "disabled" : ""}>&minus;</button>
+        <b class="fks-pprzv">${txt}<i> €/kg</i></b>
+        <button type="button" class="fks-pprzb" data-pprz="1" aria-label="Più un centesimo" ${ora == null ? "disabled" : ""}>+</button></div>
+      ${bz != null ? `<div class="fks-pprza"><button type="button" class="fks-pprzk" data-pprzno>Annulla</button>
+        <button type="button" class="fks-pprzk si" data-pprzsi>Salva ${fhEur(bz)}/kg</button></div>
+        <div class="fks-ptnota">Vale da quando salvi: il pellet già bruciato resta al prezzo di prima.</div>` : ""}
+    </div>`;
+  }
+  _pelPrezzoTocchi(pl) {
+    if (!pl || !pl.prezzo_kg) return;
+    const z = this._hass.states[pl.prezzo_kg], a = z ? z.attributes : {};
+    const min = Number(a.min != null ? a.min : 0), max = Number(a.max != null ? a.max : 2), passo = Number(a.step) || 0.01;
+    const ridisegna = () => { this._imp = null; this._render(); };
+    this._body.querySelectorAll("[data-pprz]").forEach(b => b.addEventListener("click", e => {
+      e.stopPropagation(); fhVibra(6);
+      const ora = this._pelN(pl.prezzo_kg); if (ora == null) return;
+      const base = this._przBozza != null ? this._przBozza : ora;
+      const nuovo = Math.round(Math.max(min, Math.min(max, base + Number(b.dataset.pprz) * passo)) * 100) / 100;
+      this._przBozza = Math.abs(nuovo - ora) < 0.0001 ? null : nuovo;
+      ridisegna();
+    }));
+    const no = this._body.querySelector("[data-pprzno]");
+    if (no) no.addEventListener("click", e => { e.stopPropagation(); fhVibra(6); this._przBozza = null; ridisegna(); });
+    const si = this._body.querySelector("[data-pprzsi]");
+    if (si) si.addEventListener("click", e => {
+      e.stopPropagation();
+      const ora = this._pelN(pl.prezzo_kg), nuovo = this._przBozza;
+      if (nuovo == null) return;
+      this._confirm(`Pellet a ${fhEur(nuovo)} al kg da adesso (prima ${fhEur(ora)}). Il pellet già bruciato resta al prezzo di prima.`, async () => {
+        fhVibra(15);
+        try {
+          await this._hass.callService("input_number", "set_value", { entity_id: pl.prezzo_kg, value: nuovo });
+          this._przBozza = null;
+          fhToast(`Prezzo del pellet: ${fhEur(nuovo)}/kg da adesso`);
+        } catch (err) {
+          fhToast("Prezzo NON salvato: " + ((err && err.message) || "errore"), true);
+        }
+        ridisegna();
+      });
+    });
+  }
+
+  // Euro di un periodo: pellet (contatore in euro, o kg × prezzo), corrente (kWh × €/kWh), totale.
   _pelCosti(pl, idKg, idKwh) {
     const h = this._hass;
     const n = id => { const s = id && h.states[id] ? h.states[id].state : null; const x = Number(s); return s !== null && s !== "" && isFinite(x) ? x : null; };
-    const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15, pk = n(pl.prezzo_kwh);
+    const pk = n(pl.prezzo_kwh);
     const kg = n(idKg), kwh = n(idKwh);
-    const pel = prezzo && kg != null ? kg / sacco * prezzo : null;
+    const pel = this._pelEuroDi(pl, idKg);
     const luce = pk != null && kwh != null ? kwh * pk : null;
     const tot = pel == null && luce == null ? null : (pel || 0) + (luce || 0);
     return { kg, kwh, pel, luce, tot };
@@ -13968,7 +14065,27 @@ class FaberClima extends HTMLElement {
   _ggEnt() {
     const c = this._cfg, r = c.regola || {}, pl = r.pellet || {};
     return { clima: c.climate, sala: c.temp, pot: r.potenza, ven: r.ventola, modo: r.modo, acc: r.acceso,
-      cons: pl.consumo, kg: pl.totale, kwh: c.energy, presa: c.presa, tetto: pl.tetto };
+      cons: pl.consumo, kg: pl.totale, kwh: c.energy, presa: c.presa, tetto: pl.tetto, eur: pl.prezzo_kg ? pl.euro : null };
+  }
+  // 10/12/26: prezzo al kg per il pellet bruciato PRIMA del contatore in euro
+  // (regola.pellet.prezzo_prima); senza prezzo_kg (modo vecchio) = prezzo di adesso.
+  _ggPrima() {
+    const pl = (this._cfg.regola || {}).pellet || {};
+    const x = Number(pl.prezzo_prima);
+    return pl.prezzo_kg && pl.prezzo_prima != null && isFinite(x) ? x : this._pelPrezzoKg(pl);
+  }
+  // Nota sui prezzi in fondo ai fogli della giornata.
+  _ggNotaPrezzi(pk) {
+    const pl = (this._cfg.regola || {}).pellet || {};
+    const luce = pk != null ? ` Corrente a ${fhEur(pk, 3)}/kWh (prezzo di oggi).` : "";
+    if (!pl.prezzo_kg) {
+      return `Prezzi di oggi: pellet ${fhEur(this._pelN(pl.prezzo))} ogni ${fhKg(this._pelN(pl.sacco_kg) || 15)} kg.${luce}`;
+    }
+    const ora = this._pelN(pl.prezzo_kg), prima = this._ggPrima();
+    const dal = pl.euro_dal ? new Date(pl.euro_dal + "T12:00:00") : null;
+    const g = dal && !isNaN(dal) ? dal.getDate() : null;
+    const quando = g ? ` (fino ${g === 8 || g === 11 ? "all'" : "al "}${g} ${dal.toLocaleDateString("it-IT", { month: "long" })})` : "";
+    return `Pellet: ogni kg al prezzo che aveva quando è bruciato; adesso ${fhEur(ora)}/kg.${prima != null ? ` Il pellet bruciato prima del contatore in euro${quando} è contato a ${fhEur(prima, 3)}/kg.` : ""}${luce}`;
   }
   _ggDal() {
     const pl = (this._cfg.regola || {}).pellet || {};
@@ -14008,21 +14125,33 @@ class FaberClima extends HTMLElement {
     const dal = this._ggDal(), e = this._ggEnt();
     if (!dal || !e.kg) return {};
     if (this._ggSt && Date.now() - this._ggSt.ts < 300000) return this._ggSt.giorni;
-    const ids = [e.kg, e.kwh].filter(Boolean);
+    const ids = [e.kg, e.kwh, e.eur].filter(Boolean);
     const res = await this._hass.callWS({ type: "recorder/statistics_during_period", start_time: dal.toISOString(),
       end_time: new Date().toISOString(), statistic_ids: ids, period: "hour", types: ["change"] });
     const giorni = {};
     let primo = null;
+    // 10/12/26: euro di ogni ora dal contatore in euro (ogni kg al suo prezzo);
+    // le ore fino alla sua prima ora (compresa) a kg × prezzo_prima.
+    const tMs = x => typeof x === "number" ? x : new Date(x).getTime();
+    const eurRighe = (e.eur && res && res[e.eur]) || [];
+    const eurPrimo = eurRighe.length ? Math.min(...eurRighe.map(r => tMs(r.start))) : null;
+    const eurOra = {};
+    eurRighe.forEach(r => { const t = tMs(r.start); if (t > eurPrimo) eurOra[t] = Number(r.change) || 0; });
+    const prima = this._ggPrima();
     ((res && res[e.kg]) || []).forEach(r => {
-      const k = this._ggKey(new Date(r.start)), v = Number(r.change) || 0;
+      const k = this._ggKey(new Date(r.start)), v = Number(r.change) || 0, t = tMs(r.start);
       if (primo == null || r.start < primo) primo = r.start;
-      (giorni[k] || (giorni[k] = { kg: 0, kwh: 0 })).kg += v > 0 && v < 10 ? v : 0;
+      const gk = giorni[k] || (giorni[k] = { kg: 0, kwh: 0, eur: 0 });
+      const kgv = v > 0 && v < 10 ? v : 0;
+      gk.kg += kgv;
+      if (eurPrimo != null && t > eurPrimo && eurOra[t] != null) gk.eur += eurOra[t] > 0 && eurOra[t] < 10 ? eurOra[t] : 0;
+      else if (gk.eur != null) gk.eur = prima != null ? gk.eur + kgv * prima : null;
     });
     // La corrente si conta da quando si conta il pellet (come la tabella).
     if (e.kwh) ((res && res[e.kwh]) || []).forEach(r => {
       if (primo == null || r.start < primo) return;
       const k = this._ggKey(new Date(r.start)), v = Number(r.change) || 0;
-      (giorni[k] || (giorni[k] = { kg: 0, kwh: 0 })).kwh += v > 0 && v < 5 ? v : 0;
+      (giorni[k] || (giorni[k] = { kg: 0, kwh: 0, eur: 0 })).kwh += v > 0 && v < 5 ? v : 0;
     });
     this._ggSt = { ts: Date.now(), giorni };
     return giorni;
@@ -14044,13 +14173,13 @@ class FaberClima extends HTMLElement {
     if (!this._gg || this._gg.giro !== giro) return;
     const pl = this._cfg.regola.pellet, h = this._hass;
     const n = id => { const s = id && h.states[id] ? h.states[id].state : null; const x = Number(s); return s !== null && s !== "" && isFinite(x) ? x : null; };
-    const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15, pk = n(pl.prezzo_kwh);
+    const pk = n(pl.prezzo_kwh);
     const righe = [];
     for (let d = new Date(oggi); d >= da; d.setDate(d.getDate() - 1)) {
       const k = this._ggKey(d), oggiE = k === this._ggKey(oggi);
       // Oggi: le statistiche orarie non hanno ancora l'ora in corso, si usano i contatori di oggi.
-      const v = oggiE ? { kg: n(pl.oggi), kwh: n(pl.kwh_oggi) } : st && st[k] ? st[k] : null;
-      const pel = v && v.kg != null && prezzo ? v.kg / sacco * prezzo : null;
+      const v = oggiE ? { kg: n(pl.oggi), kwh: n(pl.kwh_oggi), eur: this._pelEuroDi(pl, pl.oggi) } : st && st[k] ? st[k] : null;
+      const pel = v && v.eur != null ? v.eur : null;
       const luce = v && v.kwh != null && pk != null ? v.kwh * pk : null;
       const tot = pel == null && luce == null ? null : (pel || 0) + (luce || 0);
       const nome = oggiE ? "Oggi" : d.toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" });
@@ -14061,7 +14190,7 @@ class FaberClima extends HTMLElement {
     g.body.innerHTML = this._ggTesta(fhEsc(titolo), fhEsc(sotto))
       + (st === null ? `<div class="fsd-nota">Non riesco a leggere le statistiche di Home Assistant: riprova fra poco.</div>` : "")
       + `<div class="fsd-lista">${righe.join("")}</div>
-      <div class="fsd-nota">Prezzi di oggi: pellet ${fhEur(prezzo)} ogni ${fhKg(sacco)} kg${pk != null ? `, corrente ${fhEur(pk, 3)}/kWh` : ""}. Il conteggio parte ${this._ggDal() ? fhDal(this._ggDal()) : "dall'inizio"}.</div>`;
+      <div class="fsd-nota">${fhEsc(this._ggNotaPrezzi(pk))} Il conteggio parte ${this._ggDal() ? fhDal(this._ggDal()) : "dall'inizio"}.</div>`;
     this._ggTocchiTesta();
     g.body.querySelectorAll("[data-gg]").forEach(b => b.addEventListener("click", () => {
       fhVibra(6);
@@ -14078,7 +14207,7 @@ class FaberClima extends HTMLElement {
     const c = cache[k];
     if (c && (!inCorso || Date.now() - c.ts < 120000)) return c.res;
     const e = this._ggEnt();
-    const ids = [...new Set([e.clima, e.sala, e.pot, e.ven, e.modo, e.acc, e.cons, e.kg, e.kwh, e.presa, e.tetto].filter(Boolean))];
+    const ids = [...new Set([e.clima, e.sala, e.pot, e.ven, e.modo, e.acc, e.cons, e.kg, e.kwh, e.presa, e.tetto, e.eur].filter(Boolean))];
     const res = await this._hass.callWS({ type: "history/history_during_period", start_time: g0.toISOString(),
       end_time: (inCorso ? new Date() : fine).toISOString(), entity_ids: ids,
       minimal_response: false, no_attributes: false, significant_changes_only: true });
@@ -14166,7 +14295,7 @@ class FaberClima extends HTMLElement {
       t: (r.lu !== undefined ? r.lu : (r.lc || 0)) * 1000, s: r.s !== undefined ? r.s : r.state, a: r.a || r.attributes || null,
     })).filter(p => isFinite(p.t)).sort((a, b) => a.t - b.t));
     const S = { cl: serie(e.clima), sala: serie(e.sala), pot: serie(e.pot), ven: serie(e.ven), modo: serie(e.modo),
-      acc: serie(e.acc), cons: serie(e.cons), kg: serie(e.kg), kwh: serie(e.kwh), presa: serie(e.presa), tetto: serie(e.tetto) };
+      acc: serie(e.acc), cons: serie(e.cons), kg: serie(e.kg), kwh: serie(e.kwh), presa: serie(e.presa), tetto: serie(e.tetto), eur: serie(e.eur) };
     const at = (s, t) => { let lo = 0, hi = s.length - 1, v = null; while (lo <= hi) { const m = (lo + hi) >> 1; if (s[m].t <= t) { v = s[m]; lo = m + 1; } else hi = m - 1; } return v; };
     const num = p => { if (!p || p.s == null || p.s === "") return null; const x = Number(p.s); return isFinite(x) ? x : null; };
     const salaA = t => {
@@ -14188,6 +14317,24 @@ class FaberClima extends HTMLElement {
       const va = kgA(Math.max(a, kgInizio)), vb = kgA(b);
       if (va == null || vb == null) return null;
       const d = vb - va; return d < 0 ? null : d;
+    };
+    // 10/12/26: euro del pellet fra due istanti. Dal primo numero del contatore
+    // in euro si usa lui (ogni kg al prezzo che aveva); prima, kg × prezzo_prima.
+    const prima = this._ggPrima();
+    const eurPrimoNum = S.eur.find(p => num(p) != null);
+    const tE = eurPrimoNum ? eurPrimoNum.t : null;
+    const eurA = t => {
+      const k = kgA(t);
+      if (tE == null || t <= tE) return k == null || prima == null ? null : k * prima;
+      const kE = kgA(tE), a = num(at(S.eur, tE)), b = num(at(S.eur, t));
+      if (a == null || b == null || prima == null) return null;
+      return (kE == null ? 0 : kE) * prima + (b - a);
+    };
+    const eurTra = (a, b) => {
+      if (kgInizio == null || b <= kgInizio) return null;
+      const va = eurA(Math.max(a, kgInizio)), vb = eurA(b);
+      if (va == null || vb == null) return null;
+      const d = vb - va; return d < -0.001 ? null : Math.max(0, d);
     };
     const kwhTra = (a, b) => {
       if (!e.kwh) return null;
@@ -14301,7 +14448,7 @@ class FaberClima extends HTMLElement {
     // Durata e consumi di ogni tratto (fino alla riga dopo).
     for (let i = 0; i < righe.length; i++) {
       const r = righe[i], fine = i + 1 < righe.length ? righe[i + 1].t : t1;
-      r.fine = fine; r.dur = fine - r.t; r.kg = kgTra(r.t, fine); r.kwh = kwhTra(r.t, fine);
+      r.fine = fine; r.dur = fine - r.t; r.kg = kgTra(r.t, fine); r.kwh = kwhTra(r.t, fine); r.eur = eurTra(r.t, fine);
     }
     // Raffiche di cambi corti (3 o più, ognuno sotto i 3 minuti): una riga sola.
     const corte = [];
@@ -14311,18 +14458,19 @@ class FaberClima extends HTMLElement {
       if (j - i >= 3) {
         const pezzi = righe.slice(i, j), ult = pezzi[pezzi.length - 1];
         const somma = k => pezzi.reduce((s, x) => x[k] == null ? s : (s == null ? 0 : s) + x[k], null);
-        corte.push({ t: pezzi[0].t, fine: ult.fine, dur: ult.fine - pezzi[0].t, kg: somma("kg"), kwh: somma("kwh"), st: ult.st,
+        corte.push({ t: pezzi[0].t, fine: ult.fine, dur: ult.fine - pezzi[0].t, kg: somma("kg"), kwh: somma("kwh"), eur: somma("eur"), st: ult.st,
           testo: `${pezzi.length} cambi in ${fhDurata(ult.fine - pezzi[0].t)} (l'ultimo: ${ult.testo})` });
         i = j - 1;
       } else corte.push(righe[i]);
     }
     const fineSala = salaA(t1);
     // Kg per ora.
-    const ore = [];
+    const ore = [], oreEur = [];
     for (let i = 0; i < 24; i++) {
       const a = new Date(g0); a.setHours(i, 0, 0, 0);
       const b = new Date(g0); b.setHours(i + 1, 0, 0, 0);
       ore.push(a.getTime() >= t1 ? null : kgTra(a.getTime(), Math.min(b.getTime(), t1)));
+      oreEur.push(a.getTime() >= t1 ? null : eurTra(a.getTime(), Math.min(b.getTime(), t1)));
     }
     const conKg = ore.filter(x => x != null && x > 0.01).length;
     let fascia = null;
@@ -14330,7 +14478,8 @@ class FaberClima extends HTMLElement {
       const W = Math.min(3, conKg);
       for (let i = 0; i + W <= 24; i++) {
         const s = ore.slice(i, i + W).reduce((x, y) => x + (y || 0), 0);
-        if (!fascia || s > fascia.kg + 1e-9) fascia = { da: i, a: i + W, kg: s };
+        if (!fascia || s > fascia.kg + 1e-9) fascia = { da: i, a: i + W, kg: s,
+          eur: oreEur.slice(i, i + W).reduce((x, y) => x + (y || 0), 0) };
       }
     }
     // Temperature (per il grafico) e buchi.
@@ -14369,29 +14518,28 @@ class FaberClima extends HTMLElement {
     const partenza = primaAcc != null ? { t: primaAcc, v: salaA(primaAcc) } : { t: t0, v: salaA(t0) };
     let massima = null;
     for (const q of punti) if (q && (primaAcc == null || q.t >= primaAcc) && (!massima || q.v > massima.v)) massima = q;
-    const kgTot = kgTra(t0, t1), kwhTot = kwhTra(t0, t1);
+    const kgTot = kgTra(t0, t1), kwhTot = kwhTra(t0, t1), eurTot = eurTra(t0, t1);
     const sommaKg = corte.reduce((s, r) => r.kg == null ? s : s + r.kg, 0);
     const n = id => { const s = id && h.states[id] ? h.states[id].state : null; const x = Number(s); return s !== null && s !== "" && isFinite(x) ? x : null; };
     return { g0, t0, t1, tFine, inCorso, righe: corte, ore, fascia, punti, buchi, vol, strisce, accensioni, partenza, massima,
       kgTot, kwhTot, sommaKg, oreFiamma, kgInizio, fineSala,
-      prezzo: n(pl.prezzo), sacco: n(pl.sacco_kg) || 15, pk: n(pl.prezzo_kwh), kgOggiSens: n(pl.oggi) };
+      eurTot, oreEur, pk: n(pl.prezzo_kwh), kgOggiSens: n(pl.oggi) };
   }
 
   _ggHTML(m, st) {
     const FUOCO = ["#ffc24a", "#ffa63d", "#ff8a33", "#ff6a2a", "#f04a24"];
-    const eurKg = kg => kg != null && m.prezzo ? kg / m.sacco * m.prezzo : null;
     const eurW = kwh => kwh != null && m.pk != null ? kwh * m.pk : null;
     const somma = (a, b) => a == null && b == null ? null : (a || 0) + (b || 0);
     const hm = t => new Date(t).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
     const f1 = v => (Math.round(v * 10) / 10).toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     const kwhF = v => v.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    const tot = somma(eurKg(m.kgTot), eurW(m.kwhTot));
+    const tot = somma(m.eurTot, eurW(m.kwhTot));
     const nessunPellet = m.kgInizio == null;
     // ----- riassunto
     const tile = (lab, val, sotto) => `<div class="fsd-tile"><small>${lab}</small><b>${val}</b>${sotto ? `<span>${sotto}</span>` : ""}</div>`;
     const riass = `<div class="fsd-riass">
       <div class="fsd-big"><b>${fhEur(tot)}</b><span>${m.kgTot != null ? fhKg(m.kgTot) + " kg di pellet" : "pellet non contato"}${m.kwhTot != null ? ` · ${kwhF(m.kwhTot)} kWh` : ""}</span>
-        <small>pellet ${fhEur(eurKg(m.kgTot))} + corrente ${fhEur(eurW(m.kwhTot))}</small></div>
+        <small>pellet ${fhEur(m.eurTot)} + corrente ${fhEur(eurW(m.kwhTot))}</small></div>
       <div class="fsd-tiles">
         ${tile("Fiamma", m.oreFiamma ? fhDurata(m.oreFiamma) : "spenta", m.kgTot && m.oreFiamma ? `${f1(m.kgTot / (m.oreFiamma / 3600000))} kg/h medi` : "")}
         ${tile("Accensioni", String(m.accensioni.length), m.accensioni.length ? m.accensioni.map(hm).join(", ") : (m.righe[0] && m.righe[0].st.acc === "on" ? "accesa da ieri" : ""))}
@@ -14401,7 +14549,7 @@ class FaberClima extends HTMLElement {
     // ----- racconto
     const colore = s => s.acc === "on" ? (s.brucia && s.pot ? FUOCO[Math.max(0, Math.min(4, s.pot - 1))] : "#9aa6b2") : "transparent";
     const righe = m.righe.map((r, i) => {
-      const e = somma(eurKg(r.kg), eurW(r.kwh));
+      const e = somma(r.eur, eurW(r.kwh));
       const det = [r.dur >= 1000 ? fhDurata(r.dur) : "", r.kg != null && r.kg >= 0.005 ? fhKg(r.kg) + " kg" : "", e != null && e >= 0.005 ? fhEur(e) : ""].filter(Boolean).join(" · ");
       return `<div class="fsd-riga${i === 0 ? " primo" : ""}" style="--fsd-c:${colore(r.st)}"><span class="fsd-ora">${i === 0 ? "00:00" : hm(r.t)}</span>
         <div class="fsd-txt"><span>${fhEsc(r.testo)}</span>${det ? `<small>${fhEsc(det)}</small>` : ""}</div></div>`;
@@ -14427,7 +14575,7 @@ class FaberClima extends HTMLElement {
       if (kg == null || kg <= 0.004) return "";
       const hh = Math.max(3, kg / maxKg * 74), x = X0 + i * bw + 1, y = 84 - hh;
       const forte = fx && i >= fx.da && i < fx.a;
-      const e = eurKg(kg);
+      const e = m.oreEur[i];
       const tt = `${String(i).padStart(2, "0")}:00–${String(i + 1).padStart(2, "0")}:00 · ${fhKg(kg)} kg${e != null ? " · " + fhEur(e) : ""}`;
       return `<g data-ggh data-ggt="${fhEsc(tt)}" class="fsd-bar${forte ? " forte" : ""}"><rect x="${(X0 + i * bw).toFixed(1)}" y="0" width="${bw.toFixed(1)}" height="88" class="fsd-hit"/>
         <path d="M${x.toFixed(1)} 84V${(y + 3).toFixed(1)}q0-3 3-3h${(bw - 8).toFixed(1)}q3 0 3 3V84z"/></g>`;
@@ -14437,7 +14585,7 @@ class FaberClima extends HTMLElement {
     const etPicco = picco != null && m.ore[picco] > 0.004 ? `<text x="${(X0 + picco * bw + bw / 2).toFixed(1)}" y="${(84 - Math.max(3, m.ore[picco] / maxKg * 74) - 4).toFixed(1)}" class="fsd-val" text-anchor="middle">${fhKg(m.ore[picco])}</text>` : "";
     const svgOre = `<svg class="fsd-svg" viewBox="0 0 ${W} 104" role="img" aria-label="Pellet bruciato ora per ora">
       <line x1="${X0}" x2="${X0 + PW}" y1="84.5" y2="84.5" class="fsd-base"/>${barre}${etPicco}${etX}</svg>`;
-    const fasciaTxt = fx && fx.kg > 0.01 ? `Il grosso fra le ${fx.da} e le ${fx.a}: <b>${fhKg(fx.kg)} kg</b>${m.kgTot ? ` (${Math.round(fx.kg / m.kgTot * 100)}% del giorno)` : ""}${eurKg(fx.kg) != null ? ` · ${fhEur(eurKg(fx.kg))}` : ""}.` : "Nessun consumo di pellet in questa giornata.";
+    const fasciaTxt = fx && fx.kg > 0.01 ? `Il grosso fra le ${fx.da} e le ${fx.a}: <b>${fhKg(fx.kg)} kg</b>${m.kgTot ? ` (${Math.round(fx.kg / m.kgTot * 100)}% del giorno)` : ""}${fx.eur != null ? ` · ${fhEur(fx.eur)}` : ""}.` : "Nessun consumo di pellet in questa giornata.";
     // ----- temperature
     const vals = m.punti.filter(Boolean).map(p => p.v).concat(m.vol.filter(v => v.v != null).map(v => v.v));
     let tMin = vals.length ? Math.floor(Math.min(...vals) - 0.3) : 15, tMax = vals.length ? Math.ceil(Math.max(...vals) + 0.3) : 22;
@@ -14473,16 +14621,16 @@ class FaberClima extends HTMLElement {
       <div class="fsd-sez"><div class="fsd-lab">Pellet ora per ora</div><div class="fsd-frase">${fasciaTxt}</div>${svgOre}
         <div class="fsd-barcap">Tocca una barra per vedere quell'ora.</div></div>
       <div class="fsd-sez"><div class="fsd-lab">Temperature e fiamma</div>${svgT}${leg}</div>
-      <div class="fsd-nota">${conti ? fhEsc(conti) + "<br>" : ""}Prezzi di oggi: pellet ${fhEur(m.prezzo)} ogni ${fhKg(m.sacco)} kg${m.pk != null ? `, corrente ${fhEur(m.pk, 3)}/kWh` : ""}. Kg dai kg/h di scheda della stufa per ogni fiamma.</div>`;
+      <div class="fsd-nota">${conti ? fhEsc(conti) + "<br>" : ""}${fhEsc(this._ggNotaPrezzi(m.pk))} Kg dai kg/h di scheda della stufa per ogni fiamma.</div>`;
   }
 
   _pelletHTML(pl) {
     const h = this._hass, v = id => (id && h.states[id] ? h.states[id].state : null);
     const n = id => { const x = Number(v(id)); return isFinite(x) && v(id) !== null && v(id) !== "" ? x : null; };
     const kg = x => x == null ? "--" : x.toLocaleString("it-IT", { minimumFractionDigits: x > 0 && x < 1 ? 2 : 1, maximumFractionDigits: x > 0 && x < 1 ? 2 : 1 });
-    const prezzo = n(pl.prezzo), sacco = n(pl.sacco_kg) || 15;
-    const euro = x => (prezzo && x != null) ? (x / sacco * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : "";
-    const per = [["Oggi", n(pl.oggi)], ["Settimana", n(pl.settimana)], ["Mese", n(pl.mese)]];
+    const sacco = n(pl.sacco_kg) || 15, prSacco = this._pelPrezzoSacco(pl);
+    const euro = id => { const e = this._pelEuroDi(pl, id); return e == null ? "" : fhEur(e); };
+    const per = [["Oggi", n(pl.oggi), pl.oggi], ["Settimana", n(pl.settimana), pl.settimana], ["Mese", n(pl.mese), pl.mese]];
     const liv = n(pl.serbatoio), ore = n(pl.ore), sacchi = n(pl.sacchi);
     const pieno = Math.max(sacco, 16);
     const perc = liv == null ? 0 : Math.max(0, Math.min(100, liv / pieno * 100));
@@ -14492,10 +14640,10 @@ class FaberClima extends HTMLElement {
       : `Dai sacchi caricati la stima sembra ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} sui kg/h (non applicata).`;
     return `<div class="fk-regr fk-pel"><div class="fk-reglab">Pellet &middot; stima</div>
       ${pl.totale || pl.ore_oggi || pl.ore_totali ? this._pelTabella(pl)
-        : `<div class="fk-pelper">${per.map(([t, x]) => `<div><small>${t}</small><b>${kg(x)}<i>kg</i></b>${euro(x) ? `<em>${euro(x)}</em>` : ""}</div>`).join("")}</div>`}
+        : `<div class="fk-pelper">${per.map(([t, x, id]) => `<div><small>${t}</small><b>${kg(x)}<i>kg</i></b>${euro(id) ? `<em>${euro(id)}</em>` : ""}</div>`).join("")}</div>${this._pelPrezzoHTML(pl)}`}
       ${pl.serbatoio ? `<div class="fk-pelserb"><div class="fk-pelbar"><span style="width:${perc.toFixed(0)}%"></span></div>
         <div class="fk-peltxt"><b>${liv == null ? "--" : "≈ " + kg(liv) + " kg"}</b> nel serbatoio${oreTxt ? ` &middot; ${oreTxt}` : ""}</div></div>` : ""}
-      ${pl.sacchi || pl.carica ? `<div class="fk-pelsacchi"><span>${sacchi == null ? "" : !sacchi ? "Nessun sacco segnato: tocca il tasto quando carichi" : `${sacchi} ${sacchi === 1 ? "sacco caricato" : "sacchi caricati"}${prezzo ? " &middot; " + (sacchi * prezzo).toLocaleString("it-IT", { style: "currency", currency: "EUR" }) : ""}`}</span>
+      ${pl.sacchi || pl.carica ? `<div class="fk-pelsacchi"><span>${sacchi == null ? "" : !sacchi ? "Nessun sacco segnato: tocca il tasto quando carichi" : `${sacchi} ${sacchi === 1 ? "sacco caricato" : "sacchi caricati"}${prSacco ? " &middot; " + fhEur(sacchi * prSacco) : ""}`}</span>
         ${pl.carica ? `<button type="button" class="fk-rb txt fk-pelbtn" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco caricato (+${kg(sacco)} kg)</button>` : ""}</div>` : ""}
       ${corrTxt ? `<div class="fk-regnota">${fhEsc(corrTxt)}</div>` : ""}
     </div>`;
@@ -14541,6 +14689,8 @@ class FaberClima extends HTMLElement {
       }
       this._imp = null; this._render();
     }));
+    // 10/12/26: prezzo del pellet al kg (− / + / Salva).
+    this._pelPrezzoTocchi(r.pellet);
     // 10/12/26: righe della tabella pellet -> giornata (Oggi) o elenco dei giorni.
     this._body.querySelectorAll("[data-pelgg]").forEach(b => b.addEventListener("click", () => {
       fhVibra(6); this._ggApri(b.dataset.pelgg);
@@ -14895,6 +15045,22 @@ const FK_CSS = `
   .fks-peltab.luce .fks-ptr>b{font-weight:900}
   .fks-peltab.luce .fks-ptr>span:not(.fks-ptn) small,.fks-peltab.luce .fks-ptr>b small{display:block;font-size:10px;font-weight:700;opacity:.6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .fks-ptnota{font-size:10.5px;line-height:1.35;opacity:.6;padding-top:6px;white-space:normal}
+  /* Prezzo del pellet al kg (10/12/26): − valore + e, se cambiato, Annulla / Salva. */
+  .fks-pprz{margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,138,76,.28)}
+  .fks-pprzr{display:flex;align-items:center;gap:8px}
+  .fks-pprzl{flex:1;min-width:0;font-size:12.5px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fks-pprzl small{display:block;font-size:10px;font-weight:700;opacity:.6;overflow:hidden;text-overflow:ellipsis}
+  .fks-pprzb{flex:0 0 auto;width:40px;height:40px;border-radius:12px;cursor:pointer;font:inherit;font-size:20px;font-weight:800;line-height:1;
+    color:inherit;border:1px solid rgba(255,138,76,.45);background:rgba(255,138,76,.12);-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+  .fks-pprzb:active{background:rgba(255,138,76,.30)}
+  .fks-pprzb:disabled{opacity:.35}
+  .fks-pprzv{flex:0 0 auto;min-width:78px;text-align:center;font-size:17px;font-weight:900;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .fks-pprzv i{font-style:normal;font-size:11px;font-weight:800;opacity:.65}
+  .fks-pprz.mod .fks-pprzv{color:#ff8a4c}
+  .fks-pprza{display:flex;gap:8px;margin-top:8px}
+  .fks-pprzk{flex:1;min-width:0;padding:10px 8px;border-radius:12px;cursor:pointer;font:inherit;font-size:13px;font-weight:800;color:inherit;
+    border:1px solid rgba(127,127,127,.35);background:rgba(127,127,127,.10);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fks-pprzk.si{border-color:#ff8a4c;background:#ff8a4c;color:#1a0d05}
 
   /* Giornata della stufa (10/12/26): righe della tabella toccabili + foglio dal basso. */
   .fks-ptr.gg{cursor:pointer;-webkit-tap-highlight-color:transparent;border-radius:8px}
