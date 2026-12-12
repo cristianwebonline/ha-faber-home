@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.179.1";
+const FH_VERSION = "0.180.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -20436,6 +20436,10 @@ const FTN_CSS = `
   .ftn-svg{width:46px;height:46px;flex:0 0 auto}
   .ftn-acqua{fill:#5aa9ff;opacity:.85}
   .ftn-led{fill:var(--t-c)}
+  .ftn-btns{margin-top:8px}
+  .ftn-btns .fht-btn{background:linear-gradient(135deg,#ffb020,#e09810);border-color:transparent;color:#1c1400}
+  .ftn-btns .fht-btn:disabled{opacity:.6}
+  .fh-app.chiaro .ftn-btns .fht-btn,.fhf-scrim.chiaro .fpz-due .ftn-btns .fht-btn{background:linear-gradient(135deg,#ffb020,#e09810);border-color:transparent;color:#1c1400}
   .fht[data-lava="1"] .ftn-rullo{animation:ftnVai 1s ease-in-out infinite}
   @keyframes ftnVai{0%,100%{transform:translateX(0)}50%{transform:translateX(1.5px)}}
   @media (prefers-reduced-motion:reduce){.ftn-rullo{animation:none!important}}
@@ -20456,6 +20460,18 @@ const FTN_FOGLIO_CSS = `
   .ftn-barra{height:6px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:4px}
   .fhf-scrim.chiaro .ftn-barra{background:rgba(15,23,42,.1)}
   .ftn-barra i{display:block;height:100%;border-radius:99px;background:var(--d-c)}
+  .ftn-ric{display:flex;flex-direction:column;gap:8px;padding:12px 13px;border-radius:16px;
+    background:rgba(255,138,61,.1);border:1px solid rgba(255,138,61,.4)}
+  .ftn-ric b{font-size:14px;font-weight:850}
+  .ftn-ric span{font-size:12px;font-weight:650;opacity:.8;line-height:1.35}
+  .ftn-ricbtn{display:flex;align-items:center;justify-content:center;gap:7px;padding:12px;border-radius:14px;border:0;
+    font:inherit;font-size:15px;font-weight:850;color:#1c1400;background:linear-gradient(135deg,#ffb020,#e09810);cursor:pointer}
+  .ftn-ricbtn ha-icon{--mdc-icon-size:19px}
+  .ftn-ricbtn:disabled{opacity:.55;cursor:default}
+  .ftn-ricbtn:active{transform:scale(.97)}
+  .ftn-ric[data-f="ok"]{background:rgba(74,222,128,.1);border-color:rgba(74,222,128,.45)}
+  .ftn-ricpic{display:flex;align-items:center;justify-content:space-between;gap:10px}
+  .ftn-ricpic .fhf-nota{flex:1;min-width:0}
 `;
 
 class FaberTineco extends HTMLElement {
@@ -20477,6 +20493,7 @@ class FaberTineco extends HTMLElement {
     const g = this._cfg && this._cfg.entity && h.states[this._ent().stato];
     const lc = g ? g.state + "|" + g.last_changed : "";
     if (lc !== this._lcStoria) { this._lcStoria = lc; this._caricaStoria(true); }
+    this._ricControlla();
     this._update();
     if (this._foglio && this._foglio.aperto()) this._disegnaFoglio();
   }
@@ -20514,13 +20531,15 @@ class FaberTineco extends HTMLElement {
     const grezzo = idSt && h.states[idSt];
     const st = this._s("stato");
     const on = this._hass.states[this._ent().online];
-    const offline = on && on.state === "off";
+    // Scollegata: lo stato c'è ma Home Assistant non lo raggiunge (cloud Tineco
+    // in timeout, 12/12/26 20:19) oppure la macchina dice di non essere online.
+    const offline = (on && on.state === "off") || !!(grezzo && ["unavailable", "unknown"].includes(grezzo.state));
     const carica = (this._s("carica") || {}).state === "on";
     const bs = this._s("batteria");
     const bat = bs && isFinite(+bs.state) ? Math.round(+bs.state) : null;
     let stato, tono, col, lava = false;
-    if (!grezzo || !st) { stato = "Non so"; tono = "grigio"; col = "#93a1b0"; }
-    else if (offline) { stato = "Non collegata"; tono = "grigio"; col = "#93a1b0"; }
+    if (!grezzo) { stato = "Non so"; tono = "grigio"; col = "#93a1b0"; }
+    else if (offline || !st) { stato = "Scollegata"; tono = "grigio"; col = "#93a1b0"; }
     else if (st.state === "in_operation") { stato = "Sta lavando"; tono = "verde"; col = "#4ade80"; lava = true; }
     else if (st.state === "self_cleaning") { stato = "Autopulizia"; tono = "ambra"; col = "#ffb020"; lava = true; }
     else if (carica) { stato = bat != null && bat >= 100 ? "Carica, pronta" : "In carica"; tono = "blu"; col = "#5aa9ff"; }
@@ -20546,6 +20565,7 @@ class FaberTineco extends HTMLElement {
       s: pulita.adesso ? "riempi il serbatoio dell'acqua pulita" : fhQuando(new Date(pulita.t).toISOString()) + ": riempila, se non l'hai già fatto" });
     if (ru && ru.state !== "normal") guai.push({ i: "mdi:rotate-3d-variant", t: "Rullo " + (FTN_RULLO[ru.state] || ru.state).toLowerCase(),
       s: ru.state === "stuck" ? "il rullo non gira: toglilo e liberalo" : "togli il rullo e puliscilo" });
+    if (offline) guai.unshift({ i: "mdi:cloud-off-outline", t: "Scollegata", s: "Home Assistant non la raggiunge: tocca Riconnetti", ric: true });
     if (bat != null && bat < 20 && !carica && !lava) guai.push({ i: "mdi:battery-alert-variant-outline", t: "Batteria bassa", s: "rimettila in base a caricare" });
     // Da quando e cosi: il cambio dello stato (non l'aggiornamento).
     const da = grezzo && grezzo.last_changed ? Date.parse(grezzo.last_changed) : null;
@@ -20558,8 +20578,10 @@ class FaberTineco extends HTMLElement {
     const r = this.riassunto();
     if (!r) return;
     let sub = "";
-    if (r.guai.length) sub = r.guai[0].t + ": " + r.guai[0].s;
-    else if (r.offline) sub = "Home Assistant non la raggiunge adesso";
+    const ric = this.ricTesto();
+    if (ric) sub = ric;
+    else if (r.offline) sub = "Tineco scollegato · tocca Riconnetti";
+    else if (r.guai.length) sub = r.guai[0].t + ": " + r.guai[0].s;
     else if (r.vivo) {
       const p = [];
       if (r.pu) p.push(r.pu.state === "empty" ? "Acqua pulita finita" : "C'è acqua pulita");
@@ -20567,7 +20589,8 @@ class FaberTineco extends HTMLElement {
       sub = p.join(" · ");
     }
     else if (r.pu || r.sp) sub = "Serbatoi: si vedono quando lava";
-    const firma = [r.stato, r.tono, r.bat, r.carica, sub].join("|");
+    const tasto = r.offline || (this._ric && this._ric.f !== "ok");
+    const firma = [r.stato, r.tono, r.bat, r.carica, sub, tasto, this._ric && this._ric.f].join("|");
     if (!this._built) {
       this._built = true;
       this._firma = "";
@@ -20576,8 +20599,12 @@ class FaberTineco extends HTMLElement {
           <div class="fht-top">${ftnDisegno()}<span class="fht-pill" data-pill></span></div>
           <div class="fht-testo"><div class="fht-title" data-titolo></div>
             <div class="fht-stato" data-stato></div><div class="fht-sub" data-sub></div></div>
+          <div class="fht-btns ftn-btns" data-ricbox hidden><button type="button" class="fht-btn" data-ric><ha-icon icon="mdi:cloud-refresh"></ha-icon><span>Riconnetti</span></button></div>
         </div>`;
-      this.querySelector("[data-card]").addEventListener("click", () => { fhVibra(8); this._apri(); });
+      this.querySelector("[data-card]").addEventListener("click", e => {
+        if (e.target.closest("[data-ric]")) { e.stopPropagation(); this.riconnetti(); return; }
+        fhVibra(8); this._apri();
+      });
     }
     if (this._firma === firma) return;
     this._firma = firma;
@@ -20587,9 +20614,96 @@ class FaberTineco extends HTMLElement {
     this.querySelector("[data-titolo]").textContent = this._nome();
     this.querySelector("[data-stato]").textContent = r.stato;
     this.querySelector("[data-sub]").textContent = sub;
+    const rb = this.querySelector("[data-ricbox]");
+    rb.hidden = !tasto;
+    rb.querySelector("button").disabled = !!(this._ric && this._ric.f === "vai");
+    rb.querySelector("span").textContent = this._ric && this._ric.f === "vai" ? "Mi ricollego…" : "Riconnetti";
     const pill = this.querySelector("[data-pill]");
     pill.hidden = r.bat == null;
     pill.innerHTML = r.bat == null ? "" : `<ha-icon icon="${ftnIconaBat(r.bat, r.carica)}"></ha-icon>${r.bat}%`;
+  }
+
+  // ------------------------------------------------------------ riconnetti
+  // 12/12/26 (Cristian: «metti un pulsante: Riconnetti»). Quando il cloud
+  // Tineco va in timeout l'integrazione resta «unavailable»; si rimette
+  // ricaricandola. homeassistant.reload_config_entry è un servizio da
+  // AMMINISTRATORI: dal telefono di Eva darebbe «Unauthorized». Per questo il
+  // tasto preme input_button.tineco_riconnetti e l'automazione
+  // «Tineco: riconnetti al cloud» fa il reload (gira senza utente). Senza il
+  // tasto in HA si chiama il servizio diretto (va solo per gli admin).
+  // Config facoltativa: riconnetti: input_button.x
+  _idRic() {
+    const c = this._cfg.riconnetti, h = this._hass;
+    if (c) return c;
+    return h && h.states["input_button.tineco_riconnetti"] ? "input_button.tineco_riconnetti" : null;
+  }
+  _collegata() {
+    const h = this._hass, E = this._ent();
+    const g = E.stato && h.states[E.stato], on = E.online && h.states[E.online];
+    return !!g && !["unavailable", "unknown"].includes(g.state) && !(on && on.state === "off");
+  }
+  async riconnetti() {
+    if (!this._hass || (this._ric && this._ric.f === "vai")) return;
+    fhVibra(12);
+    this._ric = { f: "vai", t: Date.now() };
+    this._ricAgg();
+    clearTimeout(this._ricTo);
+    this._ricTo = setTimeout(() => this._ricControlla(true), 31000);
+    try {
+      const b = this._idRic();
+      if (b) await this._hass.callService("input_button", "press", { entity_id: b });
+      else await this._hass.callService("homeassistant", "reload_config_entry", { entity_id: this._ent().stato });
+    } catch (e) {
+      const nonAdmin = /unauthor/i.test(String((e && (e.code || e.message)) || e));
+      this._ric = { f: "ko", t: Date.now(), msg: nonAdmin ? "Serve un amministratore per ricollegarla (manca il tasto in Home Assistant)." : "Non sono riuscito a chiedere a Home Assistant di ricollegarla." };
+      clearTimeout(this._ricTo);
+      this._ricAgg();
+    }
+  }
+  // Dopo il tocco: ricollegata = risponde di nuovo e lo stato è stato riletto
+  // DOPO il tocco (il reload ricrea le entità). Dopo 30 s: non risponde.
+  _ricControlla(scaduto) {
+    const R = this._ric;
+    if (!R || !this._hass) return;
+    const ora = Date.now();
+    if (R.f === "vai") {
+      const g = this._hass.states[this._ent().stato];
+      const riletta = g && Date.parse(g.last_changed) >= R.t - 1000;
+      if (ora - R.t > 2500 && this._collegata() && riletta) { this._ric = { f: "ok", t: ora }; this._ricAgg(); return; }
+      if (scaduto || ora - R.t > 30000) {
+        this._ric = { f: "ko", t: ora, msg: "Non risponde: guarda nell'app Tineco se la macchina è collegata, oppure toglila e rimettila sulla base." };
+        this._ricAgg();
+      }
+      return;
+    }
+    if (R.f === "ok" && ora - R.t > 20000) { this._ric = null; this._ricAgg(); }
+    else if (R.f === "ko" && (ora - R.t > 180000 || this._collegata())) { this._ric = null; this._ricAgg(); }
+  }
+  ricTesto() {
+    const R = this._ric;
+    if (!R) return "";
+    return R.f === "vai" ? "Mi ricollego…" : R.f === "ok" ? "Ricollegato" : R.msg;
+  }
+  _ricAgg() {
+    this._firma = "";
+    this._update();
+    if (this._foglio && this._foglio.aperto()) this._disegnaFoglio();
+    if (typeof this.suCambio === "function") this.suCambio();
+    clearTimeout(this._ricPulisci);
+    if (this._ric && this._ric.f !== "vai") this._ricPulisci = setTimeout(() => this._ricControlla(), this._ric.f === "ok" ? 20500 : 180500);
+  }
+  _ricHTML(r) {
+    const R = this._ric;
+    const vai = R && R.f === "vai";
+    const btn = `<button type="button" class="ftn-ricbtn" data-ric${vai ? " disabled" : ""}><ha-icon icon="mdi:cloud-refresh"></ha-icon>${vai ? "Mi ricollego…" : "Riconnetti"}</button>`;
+    if (R && R.f === "ok") return `<div class="ftn-ric" data-f="ok"><b>Ricollegato</b><span>Home Assistant la legge di nuovo.</span></div>`;
+    if (r.offline || vai || (R && R.f === "ko")) {
+      const testo = vai ? "Ricarico il collegamento col cloud Tineco: ci vogliono pochi secondi."
+        : R && R.f === "ko" ? R.msg
+        : "Home Assistant non la raggiunge" + (r.da && isFinite(r.da) ? " da " + frbDa(r.da).replace(/ fa$/, "") : "") + ". Il tasto ricarica il collegamento col cloud Tineco; non cambia nessuna impostazione.";
+      return `<div class="ftn-ric"><b>${vai ? "Mi ricollego…" : R && R.f === "ko" ? "Non risponde" : "Tineco scollegato"}</b><span>${fhEsc(testo)}</span>${btn}</div>`;
+    }
+    return "";
   }
 
   // ---------------------------------------------------------------- foglio
@@ -20597,6 +20711,7 @@ class FaberTineco extends HTMLElement {
     if (!this._hass) return;
     this._foglio = fhFoglio(this._nome(), !!this.closest(".fh-app.chiaro"));
     this._foglio.corpo.addEventListener("click", e => {
+      if (e.target.closest("[data-ric]")) { this.riconnetti(); return; }
       const riga = e.target.closest("[data-info]");
       if (!riga) return;
       fhVibra(8);
@@ -20637,7 +20752,8 @@ class FaberTineco extends HTMLElement {
     const riga = (ic, c, t, s, info, val) => `<div class="fhf-riga${info ? " cliccabile" : ""}" style="--r-c:${c}"${info ? ` data-info="${info}"` : ""}>
       <div class="fhf-rig-ic"><ha-icon icon="${ic}"></ha-icon></div>
       <div class="fhf-rig-t"><b>${fhEsc(t)}</b>${s ? `<small>${fhEsc(s)}</small>` : ""}</div>${val ? `<span class="fhf-val">${fhEsc(val)}</span>` : ""}</div>`;
-    const guaiHTML = r.guai.map(g => riga(g.i, "#ff8a3d", g.t, g.s)).join("");
+    const guaiHTML = r.guai.filter(g => !g.ric).map(g => riga(g.i, "#ff8a3d", g.t, g.s)).join("");
+    const ricHTML = this._ricHTML(r);
     const ignoti = r.ignoti.length
       ? `<div class="fhf-nota">Non so niente di: ${r.ignoti.map(k => ({ stato: "stato", batteria: "batteria", pulita: "acqua pulita", sporca: "acqua sporca", rullo: "rullo" }[k])).join(", ")} (Home Assistant non le raggiunge).</div>` : "";
     // I lavaggi dallo storico (7 giorni): l'ultimo, l'ultima autopulizia e l'elenco.
@@ -20663,12 +20779,15 @@ class FaberTineco extends HTMLElement {
     }).join("");
     const html = `<style>${FTN_CSS}${FTN_FOGLIO_CSS}</style>
       <div class="ftn-big" style="--s-c:${r.guai.length ? "#ff8a3d" : r.col};--t-c:${r.col}">${ftnDisegno()}<div><b>${fhEsc(r.stato)}</b>${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</div></div>
+      ${ricHTML}
       ${guaiHTML ? `<div class="fhf-sez"><h4>Da fare</h4>${guaiHTML}</div>` : ""}
       <div class="ftn-dati">${datiHTML}</div>${ignoti}
       ${(r.pu || r.sp) && !r.vivo ? `<div class="fhf-nota">I serbatoi la Tineco li dice solo mentre lava: da ferma Home Assistant non sa se li hai riempiti o svuotati. L'acqua sporca la segna piena solo quando è quasi all'orlo.</div>` : ""}
       <div class="fhf-sez"><h4>Lavaggi</h4>${lavHTML}</div>
       ${impHTML ? `<div class="fhf-sez"><h4>Impostazioni dell'app Tineco</h4>${impHTML}
-        <div class="fhf-nota">Tocca una riga per aprire la scheda di Home Assistant e cambiarla. La lavapavimenti non si fa partire da qui: si accende a mano, e l'autopulizia si avvia dalla base.</div></div>` : ""}`;
+        <div class="fhf-nota">Tocca una riga per aprire la scheda di Home Assistant e cambiarla. La lavapavimenti non si fa partire da qui: si accende a mano, e l'autopulizia si avvia dalla base.</div></div>` : ""}
+      ${ricHTML ? "" : `<div class="fhf-sez"><h4>Collegamento</h4><div class="ftn-ricpic"><div class="fhf-nota">Collegata al cloud Tineco. Se smette di aggiornarsi, ricarica il collegamento.</div>
+        <button type="button" class="fhf-tasto" data-ric>Riconnetti</button></div></div>`}`;
     if (this._fogHTML === html) return;
     this._fogHTML = html;
     this._foglio.corpo.innerHTML = html;
@@ -20818,6 +20937,7 @@ class FaberPulizia extends HTMLElement {
       el.setConfig(Object.assign({}, t, { type: "custom:faber-tineco" }));
       this._figli.push(el);
       this._tineco = el;
+      el.suCambio = () => this._update();
     }
   }
   _rimetti() {
@@ -20846,8 +20966,10 @@ class FaberPulizia extends HTMLElement {
     const r = el.riassunto();
     const nome = this._cfg.tineco.corto || "Tineco";
     if (!r) return { nome, t: "non so", c: "grigio", guaio: null, lavora: false };
-    return { nome, t: r.stato, bat: r.bat, c: r.guai.length ? "arancio" : r.tono,
-      guaio: r.guai[0] ? { t: r.guai[0].t, s: r.guai[0].s } : null, lavora: r.lava };
+    const ric = el.ricTesto();
+    return { nome, t: ric && el._ric.f !== "ko" ? ric : r.stato, bat: r.offline ? null : r.bat, c: r.guai.length ? "arancio" : r.tono,
+      guaio: r.guai[0] ? { t: r.guai[0].t, s: r.guai[0].s } : null, lavora: r.lava,
+      scoll: r.offline, ric: el._ric ? el._ric.f : "", ricMsg: ric };
   }
 
   _update() {
@@ -20855,8 +20977,14 @@ class FaberPulizia extends HTMLElement {
     const righe = [this._rigaRobot(), this._rigaTineco()].filter(Boolean);
     const guai = righe.filter(r => r.guaio);
     const tono = righe.some(r => r.lavora) ? "verde" : guai.length ? "arancio" : "blu";
-    const sub = guai.length ? guai[0].nome + ": " + guai[0].guaio.t.charAt(0).toLowerCase() + guai[0].guaio.t.slice(1) : "";
-    const firma = JSON.stringify([righe, tono, sub]);
+    const tn = this._rigaTineco();
+    // Tineco scollegato (o riconnetti in corso): scritta e tasto bene in vista.
+    const ricVis = !!(tn && (tn.scoll || (tn.ric && tn.ric !== "ok")));
+    let sub = guai.length ? guai[0].nome + ": " + guai[0].guaio.t.charAt(0).toLowerCase() + guai[0].guaio.t.slice(1) : "";
+    if (tn && tn.ric === "ko") sub = tn.nome + ": " + tn.ricMsg.charAt(0).toLowerCase() + tn.ricMsg.slice(1);
+    else if (tn && tn.ric === "ok") sub = tn.nome + ": ricollegato";
+    else if (tn && tn.scoll && tn.ric !== "vai") sub = tn.nome + " scollegato · Riconnetti";
+    const firma = JSON.stringify([righe, tono, sub, ricVis]);
     if (!this._built) {
       this._built = true;
       this._firma = "";
@@ -20865,9 +20993,13 @@ class FaberPulizia extends HTMLElement {
           <div class="fht-top"><span class="fpz-ics">${frbDisegno()}${ftnDisegno()}</span><span class="fht-pill" data-pill hidden></span></div>
           <div class="fht-testo"><div class="fht-title" data-titolo></div>
             <div class="fpz-righe" data-righe></div><div class="fht-sub" data-sub></div></div>
+          <div class="fht-btns ftn-btns" data-ricbox hidden><button type="button" class="fht-btn" data-ric><ha-icon icon="mdi:cloud-refresh"></ha-icon><span>Riconnetti Tineco</span></button></div>
         </div>
         <div data-figli style="display:none"></div>`;
-      this.querySelector("[data-card]").addEventListener("click", () => { fhVibra(8); this._apri(); });
+      this.querySelector("[data-card]").addEventListener("click", e => {
+        if (e.target.closest("[data-ric]")) { e.stopPropagation(); if (this._tineco) this._tineco.riconnetti(); return; }
+        fhVibra(8); this._apri();
+      });
       this._rimetti();
       (this._figli || []).forEach(f => { f.hass = this._hass; });
     }
@@ -20882,6 +21014,10 @@ class FaberPulizia extends HTMLElement {
       `<div class="fpz-r" data-c="${r.c}" style="--p-c:${{ verde: "#4ade80", ambra: "#ffb020", arancio: "#ff8a3d", rosso: "#ff5c5c", blu: "#5aa9ff" }[r.c] || "#93a1b0"}">
         <i></i><small>${fhEsc(r.nome + (r.bat != null ? " · " + r.bat + "%" : ""))}</small><span>${fhEsc(r.t)}</span></div>`).join("");
     this.querySelector("[data-sub]").textContent = sub;
+    const rb = this.querySelector("[data-ricbox]");
+    rb.hidden = !ricVis;
+    rb.querySelector("button").disabled = !!(tn && tn.ric === "vai");
+    rb.querySelector("span").textContent = tn && tn.ric === "vai" ? "Mi ricollego…" : "Riconnetti Tineco";
     const pill = this.querySelector("[data-pill]");
     pill.hidden = !guai.length;
     pill.innerHTML = guai.length ? `<ha-icon icon="mdi:alert-circle-outline"></ha-icon>${guai.length === 1 ? "1 avviso" : guai.length + " avvisi"}` : "";
