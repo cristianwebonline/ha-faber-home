@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.178.1";
+const FH_VERSION = "0.179.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -17665,7 +17665,7 @@ function fhNomeOra(t, n) {
 // le card hanno il vetro sfocato, che terrebbe prigioniero un position:fixed.
 // Card piccole: una tessera con un titolo e un tasto. Da sole in una riga,
 // fuori dal telefono, occupano mezza riga invece di tutta.
-const FH_CARD_PICCOLE = new Set(["custom:faber-robot", "custom:faber-rifiuti", "custom:faber-automazioni", "custom:faber-manuali",
+const FH_CARD_PICCOLE = new Set(["custom:faber-robot", "custom:faber-tineco", "custom:faber-pulizia", "custom:faber-rifiuti", "custom:faber-automazioni", "custom:faber-manuali",
   "custom:faber-cancello", "custom:faber-spesa", "custom:faber-persona", "custom:faber-pulsantiera",
   "custom:faber-player", "custom:mini-card"]);
 
@@ -19052,6 +19052,18 @@ const FH_CAMPI = {
     { k: "stanze", t: "Nomi delle stanze", tipo: "json",
       aiuto: 'Numero della stanza sul robot e come si chiama. Esempio: {"5":"Camera Leo","16":"Studio"}' },
   ],
+  "faber-tineco": [
+    { k: "name", t: "Nome della card", tipo: "testo" },
+    { k: "entity", t: "Stato della lavapavimenti (sensor …_vacuum_status)", tipo: "entita", dom: ["sensor."],
+      aiuto: "Batteria, serbatoi, rullo e impostazioni si trovano da soli fra le entità dello stesso dispositivo." },
+  ],
+  "faber-pulizia": [
+    { k: "name", t: "Nome della card", tipo: "testo" },
+    { k: "robot", t: "Il robot (come la card Faber Robot, senza type)", tipo: "json",
+      aiuto: 'Esempio: {"name":"Robot sala","entity":"vacuum.robot_sala"}' },
+    { k: "tineco", t: "La lavapavimenti (come la card Faber Tineco, senza type)", tipo: "json",
+      aiuto: 'Esempio: {"name":"Lavapavimenti","entity":"sensor.xxx_vacuum_status"}' },
+  ],
   "faber-spesa": [
     { k: "name", t: "Nome della card", tipo: "testo" },
     { k: "entity", t: "Lista della spesa", tipo: "entita", dom: ["todo."] },
@@ -20376,6 +20388,476 @@ class FaberRobot extends HTMLElement {
 customElements.define("faber-robot", FaberRobot);
 
 // ===========================================================================
+// FABER TINECO — la lavapavimenti senza fili (Tineco Floor One, 12/12/26)
+// Non e un robot: non parte da sola e non si comanda da lontano. Quello che
+// l'integrazione tineco manda e lo STATO: ferma / sta lavando / autopulizia,
+// batteria, in carica, serbatoio dell'acqua pulita (pieno/vuoto), di quella
+// sporca (vuoto/pieno), il rullo (a posto, aggrovigliato, bloccato, da pulire)
+// e le impostazioni dell'app (modo, velocita, potenza, voce). Comandi tipo
+// «autopulizia» o «asciugatura» NON li manda: qui non si inventano tasti.
+// Config: { name, entity: <sensor ..._vacuum_status>, entita: {chiave: entity_id} }
+// Le altre entita si trovano da sole fra quelle dello stesso dispositivo,
+// dalla fine del nome (le chiavi di FTN_CHIAVI).
+// ===========================================================================
+const FTN_CHIAVI = {
+  stato: ["sensor", "_vacuum_status"], batteria: ["sensor", "_battery"], carica: ["binary_sensor", "_charging"],
+  online: ["binary_sensor", "_online"], pulita: ["sensor", "_fresh_water_tank_status"],
+  sporca: ["sensor", "_waste_water_tank_status"], rullo: ["sensor", "_brush_roller"],
+  metodo: ["select", "_cleaning_method"], velocita: ["select", "_running_speed"],
+  aspira: ["select", "_suction_mode_power"], max_pot: ["select", "_max_mode_power"],
+  max_spruzzo: ["select", "_max_mode_spray_volume"], acqua_pot: ["select", "_water_mode_power"],
+  acqua_spruzzo: ["select", "_water_mode_spray_volume"], solo_acqua: ["switch", "_water_mode_enabled"],
+  suono: ["switch", "_sound_enabled"], volume: ["select", "_sound_volume_level"], modello: ["sensor", "_model"],
+};
+// Le impostazioni dell'app Tineco, nell'ordine in cui si leggono.
+const FTN_IMPOST = [
+  ["metodo", "Come lava", "mdi:spray-bottle"], ["velocita", "Velocità del rullo", "mdi:speedometer"],
+  ["aspira", "Potenza in aspirazione", "mdi:fan"], ["max_pot", "Modo MAX: potenza", "mdi:flash"],
+  ["max_spruzzo", "Modo MAX: acqua", "mdi:water"], ["solo_acqua", "Modo solo acqua", "mdi:water-outline"],
+  ["acqua_pot", "Modo acqua: potenza", "mdi:flash-outline"], ["acqua_spruzzo", "Modo acqua: spruzzo", "mdi:water-plus-outline"],
+  ["suono", "Voce", "mdi:account-voice"], ["volume", "Volume della voce", "mdi:volume-high"],
+];
+const FTN_VAL = { "Detergent": "Con detersivo", "Clean water": "Solo acqua pulita", "Soft": "Piano", "Medium": "Media",
+  "Max": "Massima", "High": "Alto", "Low": "Basso", "Rinse": "Risciacquo", "on": "Accesa", "off": "Spenta" };
+const FTN_RULLO = { normal: "A posto", tangled: "Aggrovigliato", stuck: "Bloccato", needs_cleaning: "Da pulire" };
+function ftnDisegno() {
+  return `<svg class="ftn-svg" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg">
+    <rect x="22.4" y="3" width="3.2" height="22" rx="1.6" fill="#8a94a1"/>
+    <rect x="18" y="2" width="12" height="4.2" rx="2.1" fill="#4a5261"/>
+    <rect x="16.5" y="17" width="15" height="19" rx="5" fill="#3a4150" stroke="#050608" stroke-width="1"/>
+    <rect class="ftn-acqua" x="19" y="20" width="10" height="8" rx="2.5"/>
+    <circle class="ftn-led" cx="24" cy="32" r="1.8"/>
+    <rect x="9" y="36" width="30" height="8" rx="4" fill="#2a303c" stroke="#050608" stroke-width="1"/>
+    <g class="ftn-rullo"><rect x="11.5" y="38.3" width="25" height="3.4" rx="1.7" fill="#8a94a1"/></g>
+  </svg>`;
+}
+const FTN_CSS = `
+  faber-tineco,faber-pulizia{display:block}
+  .ftn-svg{width:46px;height:46px;flex:0 0 auto}
+  .ftn-acqua{fill:#5aa9ff;opacity:.85}
+  .ftn-led{fill:var(--t-c)}
+  .fht[data-lava="1"] .ftn-rullo{animation:ftnVai 1s ease-in-out infinite}
+  @keyframes ftnVai{0%,100%{transform:translateX(0)}50%{transform:translateX(1.5px)}}
+  @media (prefers-reduced-motion:reduce){.ftn-rullo{animation:none!important}}
+`;
+const FTN_FOGLIO_CSS = `
+  .ftn-big{display:flex;align-items:center;gap:12px;padding:12px 13px;border-radius:18px;
+    background:color-mix(in srgb,var(--s-c) 13%,transparent);border:1px solid color-mix(in srgb,var(--s-c) 40%,transparent)}
+  .ftn-big .ftn-svg{width:54px;height:54px}
+  .ftn-big div{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .ftn-big b{font-size:20px;font-weight:900;letter-spacing:-.02em;color:var(--s-c)}
+  .ftn-big small{font-size:11.5px;font-weight:700;opacity:.7}
+  .ftn-dati{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .ftn-dato{border-radius:14px;padding:10px 11px;background:rgba(255,255,255,.05);display:flex;flex-direction:column;gap:2px;min-width:0;--d-c:inherit}
+  .fhf-scrim.chiaro .ftn-dato{background:rgba(15,23,42,.045)}
+  .ftn-dato small{font-size:10.5px;font-weight:800;opacity:.6;letter-spacing:.02em}
+  .ftn-dato b{font-size:16px;font-weight:900;color:var(--d-c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ftn-barra{height:6px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:4px}
+  .fhf-scrim.chiaro .ftn-barra{background:rgba(15,23,42,.1)}
+  .ftn-barra i{display:block;height:100%;border-radius:99px;background:var(--d-c)}
+`;
+
+class FaberTineco extends HTMLElement {
+  static getConfigElement() { return document.createElement("faber-tineco-editor"); }
+  static getStubConfig(hass) {
+    const e = Object.keys((hass && hass.states) || {}).find(x => /^sensor\..*_vacuum_status$/.test(x)) || "";
+    return { type: "custom:faber-tineco", name: "Lavapavimenti", entity: e };
+  }
+  setConfig(c) {
+    this._cfg = Object.assign({ name: "", entity: "", entita: null }, c || {});
+    this._built = false;
+    this._mappa = null;
+  }
+  getCardSize() { return 2; }
+  set hass(h) {
+    this._hass = h;
+    this._update();
+    if (this._foglio && this._foglio.aperto()) this._disegnaFoglio();
+  }
+  _nome() { return this._cfg.name || "Lavapavimenti"; }
+
+  // Le entita del dispositivo, per chiave. Si rifa solo se cambia il registro.
+  _ent() {
+    const h = this._hass, reg = (h && h.entities) || {};
+    if (this._mappa && this._mappa.reg === reg) return this._mappa.m;
+    const m = {};
+    const dev = (reg[this._cfg.entity] || {}).device_id;
+    const mie = dev ? Object.keys(reg).filter(e => reg[e].device_id === dev) : [];
+    Object.keys(FTN_CHIAVI).forEach(k => {
+      const [dom, fine] = FTN_CHIAVI[k];
+      m[k] = mie.find(e => e.startsWith(dom + ".") && e.endsWith(fine)) || null;
+    });
+    m.stato = this._cfg.entity || m.stato;
+    Object.assign(m, this._cfg.entita || {});
+    this._mappa = { reg, m };
+    return m;
+  }
+  // Lo stato di una chiave, o null se Home Assistant non lo sa.
+  _s(k) {
+    const id = this._ent()[k];
+    const s = id && this._hass.states[id];
+    return s && !["unavailable", "unknown"].includes(s.state) ? s : null;
+  }
+
+  // TUTTO QUELLO CHE SERVE PER DIRLO, calcolato una volta: tessera, foglio e
+  // la tessera «Pulizia» leggono da qui.
+  riassunto() {
+    const h = this._hass;
+    if (!h || !this._cfg) return null;
+    const idSt = this._ent().stato;
+    const grezzo = idSt && h.states[idSt];
+    const st = this._s("stato");
+    const on = this._hass.states[this._ent().online];
+    const offline = on && on.state === "off";
+    const carica = (this._s("carica") || {}).state === "on";
+    const bs = this._s("batteria");
+    const bat = bs && isFinite(+bs.state) ? Math.round(+bs.state) : null;
+    let stato, tono, col, lava = false;
+    if (!grezzo || !st) { stato = "Non so"; tono = "grigio"; col = "#93a1b0"; }
+    else if (offline) { stato = "Non collegata"; tono = "grigio"; col = "#93a1b0"; }
+    else if (st.state === "in_operation") { stato = "Sta lavando"; tono = "verde"; col = "#4ade80"; lava = true; }
+    else if (st.state === "self_cleaning") { stato = "Autopulizia"; tono = "ambra"; col = "#ffb020"; lava = true; }
+    else if (carica) { stato = bat != null && bat >= 100 ? "Carica, pronta" : "In carica"; tono = "blu"; col = "#5aa9ff"; }
+    else { stato = "Pronta"; tono = "blu"; col = "#5aa9ff"; }
+    const guai = [];
+    const sp = this._s("sporca"), pu = this._s("pulita"), ru = this._s("rullo");
+    if (sp && sp.state === "full") guai.push({ i: "mdi:water-alert", t: "Acqua sporca piena", s: "svuota il serbatoio dell'acqua sporca" });
+    if (pu && pu.state === "empty") guai.push({ i: "mdi:water-off-outline", t: "Acqua pulita finita", s: "riempi il serbatoio dell'acqua pulita" });
+    if (ru && ru.state !== "normal") guai.push({ i: "mdi:rotate-3d-variant", t: "Rullo " + (FTN_RULLO[ru.state] || ru.state).toLowerCase(),
+      s: ru.state === "stuck" ? "il rullo non gira: toglilo e liberalo" : "togli il rullo e puliscilo" });
+    if (bat != null && bat < 20 && !carica && !lava) guai.push({ i: "mdi:battery-alert-variant-outline", t: "Batteria bassa", s: "rimettila in base a caricare" });
+    // Da quando e cosi: il cambio dello stato (non l'aggiornamento).
+    const da = grezzo && grezzo.last_changed ? Date.parse(grezzo.last_changed) : null;
+    // Cosa non si sa: le entita che Home Assistant non raggiunge, dette a parte.
+    const ignoti = ["stato", "batteria", "pulita", "sporca", "rullo"].filter(k => this._ent()[k] && !this._s(k));
+    return { stato, tono, col, lava, bat, carica, offline, guai, da, ignoti, sp, pu, ru, grezzo };
+  }
+
+  _update() {
+    const r = this.riassunto();
+    if (!r) return;
+    let sub = "";
+    if (r.guai.length) sub = r.guai[0].t + ": " + r.guai[0].s;
+    else if (r.offline) sub = "Home Assistant non la raggiunge adesso";
+    else {
+      const p = [];
+      if (r.pu) p.push(r.pu.state === "full" ? "Acqua pulita piena" : "Acqua pulita finita");
+      if (r.sp) p.push(r.sp.state === "clean" ? "sporca vuota" : "sporca piena");
+      sub = p.join(" · ");
+    }
+    const firma = [r.stato, r.tono, r.bat, r.carica, sub].join("|");
+    if (!this._built) {
+      this._built = true;
+      this._firma = "";
+      this.innerHTML = `<style>${FHT_CSS}${FTN_CSS}</style>
+        <div class="fht tap" data-card>
+          <div class="fht-top">${ftnDisegno()}<span class="fht-pill" data-pill></span></div>
+          <div class="fht-testo"><div class="fht-title" data-titolo></div>
+            <div class="fht-stato" data-stato></div><div class="fht-sub" data-sub></div></div>
+        </div>`;
+      this.querySelector("[data-card]").addEventListener("click", () => { fhVibra(8); this._apri(); });
+    }
+    if (this._firma === firma) return;
+    this._firma = firma;
+    const card = this.querySelector("[data-card]");
+    card.dataset.tono = r.guai.length ? "arancio" : r.tono;
+    card.dataset.lava = r.lava ? "1" : "0";
+    this.querySelector("[data-titolo]").textContent = this._nome();
+    this.querySelector("[data-stato]").textContent = r.stato;
+    this.querySelector("[data-sub]").textContent = sub;
+    const pill = this.querySelector("[data-pill]");
+    pill.hidden = r.bat == null;
+    pill.innerHTML = r.bat == null ? "" : `<ha-icon icon="${ftnIconaBat(r.bat, r.carica)}"></ha-icon>${r.bat}%`;
+  }
+
+  // ---------------------------------------------------------------- foglio
+  _apri() {
+    if (!this._hass) return;
+    this._foglio = fhFoglio(this._nome(), !!this.closest(".fh-app.chiaro"));
+    this._foglio.corpo.addEventListener("click", e => {
+      const riga = e.target.closest("[data-info]");
+      if (!riga) return;
+      fhVibra(8);
+      this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId: riga.dataset.info } }));
+    });
+    this._fogHTML = "";
+    this._disegnaFoglio();
+    this._caricaStoria();
+  }
+
+  _disegnaFoglio() {
+    const r = this.riassunto();
+    if (!r || !this._foglio) return;
+    const E = this._ent();
+    const da = r.da && isFinite(r.da) ? "da " + frbDa(r.da).replace(/ fa$/, "") : "";
+    const sotto = [r.offline ? "Home Assistant non la raggiunge adesso" : "", da].filter(Boolean).join(" · ");
+    const dato = (t, v, c, extra) => `<div class="ftn-dato" style="--d-c:${c}"><small>${t}</small><b>${fhEsc(v)}</b>${extra || ""}</div>`;
+    const batC = r.bat == null ? "#93a1b0" : r.bat < 20 ? "#ff8a3d" : r.carica ? "#5aa9ff" : "#4ade80";
+    const datiHTML = [
+      dato(r.carica ? "Batteria · in carica" : "Batteria", r.bat == null ? "non so" : r.bat + "%", batC,
+        r.bat == null ? "" : `<div class="ftn-barra"><i style="width:${Math.max(3, Math.min(100, r.bat))}%"></i></div>`),
+      dato("Acqua pulita", !r.pu ? "non so" : r.pu.state === "full" ? "Piena" : r.pu.state === "empty" ? "Finita" : r.pu.state,
+        !r.pu ? "#93a1b0" : r.pu.state === "empty" ? "#ff8a3d" : "#4ade80"),
+      dato("Acqua sporca", !r.sp ? "non so" : r.sp.state === "clean" ? "Vuota" : r.sp.state === "full" ? "Piena" : r.sp.state,
+        !r.sp ? "#93a1b0" : r.sp.state === "full" ? "#ff8a3d" : "#4ade80"),
+      dato("Rullo", !r.ru ? "non so" : FTN_RULLO[r.ru.state] || r.ru.state, !r.ru ? "#93a1b0" : r.ru.state === "normal" ? "#4ade80" : "#ff8a3d"),
+    ].join("");
+    const riga = (ic, c, t, s, info, val) => `<div class="fhf-riga${info ? " cliccabile" : ""}" style="--r-c:${c}"${info ? ` data-info="${info}"` : ""}>
+      <div class="fhf-rig-ic"><ha-icon icon="${ic}"></ha-icon></div>
+      <div class="fhf-rig-t"><b>${fhEsc(t)}</b>${s ? `<small>${fhEsc(s)}</small>` : ""}</div>${val ? `<span class="fhf-val">${fhEsc(val)}</span>` : ""}</div>`;
+    const guaiHTML = r.guai.map(g => riga(g.i, "#ff8a3d", g.t, g.s)).join("");
+    const ignoti = r.ignoti.length
+      ? `<div class="fhf-nota">Non so niente di: ${r.ignoti.map(k => ({ stato: "stato", batteria: "batteria", pulita: "acqua pulita", sporca: "acqua sporca", rullo: "rullo" }[k])).join(", ")} (Home Assistant non le raggiunge).</div>` : "";
+    // I lavaggi dallo storico (7 giorni): l'ultimo, l'ultima autopulizia e l'elenco.
+    const S = this._storia;
+    let lavHTML;
+    if (!S) lavHTML = `<div class="fhf-nota">Sto guardando lo storico…</div>`;
+    else {
+      const lav = S.filter(x => x.s === "in_operation"), aut = S.filter(x => x.s === "self_cleaning");
+      const quando = x => frbDa(x.fine) + (x.inCorso ? "" : " · " + fhDurata(x.fine - x.inizio));
+      const ul = lav[lav.length - 1], ua = aut[aut.length - 1];
+      lavHTML = riga("mdi:floor-plan", ul ? "#4ade80" : "#93a1b0", "Ultimo lavaggio",
+          ul ? (ul.inCorso ? "adesso, da " + fhDurata(Date.now() - ul.inizio) : quando(ul)) : "nessuno negli ultimi 7 giorni")
+        + riga("mdi:water-sync", ua ? "#4ade80" : "#93a1b0", "Ultima autopulizia",
+          ua ? (ua.inCorso ? "adesso" : quando(ua)) : "nessuna negli ultimi 7 giorni");
+      const tot = lav.reduce((a, x) => a + (x.fine - x.inizio), 0);
+      if (lav.length) lavHTML += `<div class="fhf-nota">Negli ultimi 7 giorni: ${lav.length} ${lav.length === 1 ? "lavaggio" : "lavaggi"}, ${fhDurata(tot)} in tutto.</div>`;
+      if (S.dal && Date.now() - S.dal < 6.5 * 86400000) lavHTML += `<div class="fhf-nota">Storico in Home Assistant ${fhDal(new Date(S.dal))}: prima non c'è niente.</div>`;
+    }
+    const impHTML = FTN_IMPOST.filter(([k]) => E[k] && this._hass.states[E[k]]).map(([k, t, ic]) => {
+      const s = this._hass.states[E[k]];
+      const v = ["unavailable", "unknown"].includes(s.state) ? "non disponibile" : (FTN_VAL[s.state] || s.state);
+      return riga(ic, "#93a1b0", t, "", E[k], v);
+    }).join("");
+    const html = `<style>${FTN_CSS}${FTN_FOGLIO_CSS}</style>
+      <div class="ftn-big" style="--s-c:${r.guai.length ? "#ff8a3d" : r.col};--t-c:${r.col}">${ftnDisegno()}<div><b>${fhEsc(r.stato)}</b>${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</div></div>
+      ${guaiHTML ? `<div class="fhf-sez"><h4>Da fare</h4>${guaiHTML}</div>` : ""}
+      <div class="ftn-dati">${datiHTML}</div>${ignoti}
+      <div class="fhf-sez"><h4>Lavaggi</h4>${lavHTML}</div>
+      ${impHTML ? `<div class="fhf-sez"><h4>Impostazioni dell'app Tineco</h4>${impHTML}
+        <div class="fhf-nota">Tocca una riga per aprire la scheda di Home Assistant e cambiarla. La lavapavimenti non si fa partire da qui: si accende a mano, e l'autopulizia si avvia dalla base.</div></div>` : ""}`;
+    if (this._fogHTML === html) return;
+    this._fogHTML = html;
+    this._foglio.corpo.innerHTML = html;
+  }
+
+  // Lo storico dello stato (7 giorni): i tratti in cui ha lavato o si e
+  // autopulita. Pause sotto i 2 minuti fanno parte dello stesso lavaggio.
+  async _caricaStoria() {
+    const id = this._ent().stato;
+    if (!id || !this._hass) return;
+    if (this._storia && Date.now() - (this._storiaTs || 0) < 120000) { this._disegnaFoglio(); return; }
+    this._storiaTs = Date.now();
+    try {
+      const fine = new Date(), inizio = new Date(fine.getTime() - 7 * 86400000);
+      const res = await this._hass.callWS({ type: "history/history_during_period", start_time: inizio.toISOString(),
+        end_time: fine.toISOString(), entity_ids: [id], minimal_response: true, no_attributes: true, significant_changes_only: false });
+      const p = ((res && res[id]) || []).map(x => ({
+        t: x.lu !== undefined ? x.lu * 1000 : new Date(x.last_updated || x.last_changed || x.lc).getTime(),
+        s: x.s !== undefined ? x.s : x.state,
+      })).filter(x => isFinite(x.t)).sort((a, b) => a.t - b.t);
+      const tratti = [];
+      p.forEach((x, i) => {
+        if (!["in_operation", "self_cleaning"].includes(x.s)) return;
+        const f = i + 1 < p.length ? p[i + 1].t : Date.now();
+        const ult = tratti[tratti.length - 1];
+        if (ult && ult.s === x.s && x.t - ult.fine < 120000) { ult.fine = f; ult.inCorso = i + 1 >= p.length; }
+        else tratti.push({ s: x.s, inizio: x.t, fine: f, inCorso: i + 1 >= p.length });
+      });
+      tratti.dal = p.length ? p[0].t : null;
+      this._storia = tratti;
+    } catch (e) {
+      this._storia = [];
+    }
+    this._fogHTML = "";
+    if (this._foglio && this._foglio.aperto()) this._disegnaFoglio();
+  }
+}
+function ftnIconaBat(b, carica) {
+  if (carica) return b >= 95 ? "mdi:battery-charging-100" : "mdi:battery-charging-" + Math.max(10, Math.round(b / 10) * 10);
+  return b > 90 ? "mdi:battery" : b < 20 ? "mdi:battery-alert-variant-outline" : "mdi:battery-" + Math.max(10, Math.round(b / 10) * 10);
+}
+customElements.define("faber-tineco", FaberTineco);
+
+// ===========================================================================
+// FABER PULIZIA — una tessera per il robot e la lavapavimenti (12/12/26)
+// Cristian: «unisci robot e lavapavimenti: cliccando si aprono le due card».
+// La tessera dice a colpo d'occhio come stanno tutti e due; il tocco apre un
+// foglio con le DUE CARD VERE (faber-robot e faber-tineco) una accanto
+// all'altra (una sotto l'altra sul telefono). Toccando una delle due si apre
+// il suo foglio completo; i tasti della tessera del robot (Avvia, Base…)
+// funzionano anche da li.
+// Le due card vivono dentro questa, nascoste: entrano nel foglio quando si
+// apre e tornano a casa prima di aprire il loro foglio, cosi la scheda di HA
+// e il tema giorno/notte funzionano come quando stanno sul pannello.
+// Config: { name, robot: {config di faber-robot SENZA type}, tineco: {config di faber-tineco SENZA type} }
+// Niente "type" dentro: se no il pannello conterebbe il robot due volte
+// (_cardRobot cerca le card faber-robot in tutta la configurazione).
+// ===========================================================================
+const FPZ_CSS = `
+  .fpz-ics{display:flex;align-items:center}
+  .fpz-ics .frb-svg,.fpz-ics .ftn-svg{width:40px;height:40px}
+  .fpz-ics .ftn-svg{margin-left:-8px}
+  /* Due righe per apparecchio: sopra il nome e la batteria (piccoli), sotto
+     lo stato colorato. Su una riga sola, a 390 px con due tessere per fila,
+     la batteria finiva nei tre puntini. */
+  .fpz-righe{display:flex;flex-direction:column;gap:5px;margin-top:3px}
+  .fpz-r{display:grid;grid-template-columns:8px minmax(0,1fr);column-gap:7px;row-gap:0;align-items:center;min-width:0;--p-c:#93a1b0}
+  .fpz-r i{width:8px;height:8px;border-radius:50%;background:var(--p-c);grid-row:1 / span 2}
+  .fpz-r small{font-size:10.5px;font-weight:750;opacity:.68;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fpz-r span{font-size:12.5px;color:var(--p-c);font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.2}
+  .fh-app.chiaro .fpz-r[data-c="blu"]{--p-c:#1d6fd1}
+  .fh-app.chiaro .fpz-r[data-c="verde"]{--p-c:#15803d}
+  .fh-app.chiaro .fpz-r[data-c="ambra"]{--p-c:#b37000}
+  .fh-app.chiaro .fpz-r[data-c="arancio"]{--p-c:#c2410c}
+  .fh-app.chiaro .fpz-r[data-c="rosso"]{--p-c:#c62828}
+`;
+// Le tessere dentro il foglio: di giorno il foglio e bianco, e le regole del
+// tema chiaro delle tessere guardano .fh-app.chiaro, che qui non c'e.
+const FPZ_FOGLIO_CSS = `
+  .fpz-due{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+  .fpz-due .fht{box-shadow:none;background-color:rgba(255,255,255,.05)}
+  .fhf-scrim.chiaro .fpz-due .fht{background-color:rgba(15,23,42,.035);border-color:rgba(15,23,42,.1);color:#12161c}
+  .fhf-scrim.chiaro .fpz-due .fht-btn{background:rgba(15,23,42,.05);border-color:rgba(15,23,42,.12)}
+  .fhf-scrim.chiaro .fpz-due .fht-btn.pieno{background:linear-gradient(135deg,#ffb020,#e09810);border-color:transparent;color:#1c1400}
+  .fhf-scrim.chiaro .fpz-due .fht-btn.spento{color:#c2410c;border-color:rgba(255,138,61,.5);background:rgba(255,138,61,.12)}
+  .fhf-scrim.chiaro .fpz-due .fht[data-tono="ambra"]{--t-c:#b37000}
+  .fhf-scrim.chiaro .fpz-due .fht[data-tono="verde"]{--t-c:#15803d}
+  .fhf-scrim.chiaro .fpz-due .fht[data-tono="arancio"]{--t-c:#c2410c}
+  .fhf-scrim.chiaro .fpz-due .fht[data-tono="rosso"]{--t-c:#c62828}
+  .fhf-scrim.chiaro .fpz-due .fht[data-tono="blu"]{--t-c:#1d6fd1}
+`;
+class FaberPulizia extends HTMLElement {
+  static getConfigElement() { return document.createElement("faber-pulizia-editor"); }
+  static getStubConfig() { return { type: "custom:faber-pulizia", name: "Pulizia", robot: { entity: "" }, tineco: { entity: "" } }; }
+  setConfig(c) {
+    this._cfg = Object.assign({ name: "Pulizia", robot: null, tineco: null }, c || {});
+    this._built = false;
+    this._figli = null;
+  }
+  getCardSize() { return 2; }
+  set hass(h) {
+    this._hass = h;
+    this._creaFigli();
+    (this._figli || []).forEach(f => { f.hass = h; });
+    // Foglio chiuso: le due card tornano a casa (nascoste nella tessera).
+    if (this._fog && !this._fog.aperto()) { this._fog = null; this._rimetti(); }
+    this._update();
+  }
+
+  _creaFigli() {
+    if (this._figli || !this._hass) return;
+    this._figli = [];
+    const r = this._cfg.robot, t = this._cfg.tineco;
+    if (r && r.entity) {
+      const el = document.createElement("faber-robot");
+      el.setConfig(Object.assign({}, r, { type: "custom:faber-robot" }));
+      this._figli.push(el);
+      this._robot = el;
+    }
+    if (t && t.entity) {
+      const el = document.createElement("faber-tineco");
+      el.setConfig(Object.assign({}, t, { type: "custom:faber-tineco" }));
+      this._figli.push(el);
+      this._tineco = el;
+    }
+  }
+  _rimetti() {
+    const box = this.querySelector("[data-figli]");
+    if (box) (this._figli || []).forEach(f => { if (f.parentNode !== box) box.appendChild(f); });
+  }
+
+  // Come sta il robot, detto in breve per la riga della tessera.
+  _rigaRobot() {
+    const el = this._robot, h = this._hass;
+    if (!el) return null;
+    const st = h.states[this._cfg.robot.entity];
+    const nome = this._cfg.robot.corto || "Robot";
+    if (!st || ["unavailable", "unknown"].includes(st.state)) return { nome, t: "non risponde", c: "grigio", guaio: null, lavora: false };
+    let t = FRB_STATI[st.state] || st.state, bat = null, guaio = null;
+    try { const b = el._baseAdesso(); if (b && ["docked", "idle", "paused"].includes(st.state)) t = b.t; } catch (e) { /* niente */ }
+    try { bat = el._batteria(st); } catch (e) { bat = null; }
+    try { guaio = el.guaioBase(); } catch (e) { guaio = null; }
+    const c = { cleaning: "verde", returning: "ambra", paused: "ambra", error: "rosso" }[st.state] || "blu";
+    if (st.state === "error") guaio = guaio || { t: "Robot in errore", s: "" };
+    return { nome, t, bat, c, guaio, lavora: st.state === "cleaning" };
+  }
+  _rigaTineco() {
+    const el = this._tineco;
+    if (!el) return null;
+    const r = el.riassunto();
+    const nome = this._cfg.tineco.corto || "Tineco";
+    if (!r) return { nome, t: "non so", c: "grigio", guaio: null, lavora: false };
+    return { nome, t: r.stato, bat: r.bat, c: r.guai.length ? "arancio" : r.tono,
+      guaio: r.guai[0] ? { t: r.guai[0].t, s: r.guai[0].s } : null, lavora: r.lava };
+  }
+
+  _update() {
+    if (!this._hass) return;
+    const righe = [this._rigaRobot(), this._rigaTineco()].filter(Boolean);
+    const guai = righe.filter(r => r.guaio);
+    const tono = righe.some(r => r.lavora) ? "verde" : guai.length ? "arancio" : "blu";
+    const sub = guai.length ? guai[0].nome + ": " + guai[0].guaio.t.charAt(0).toLowerCase() + guai[0].guaio.t.slice(1) : "";
+    const firma = JSON.stringify([righe, tono, sub]);
+    if (!this._built) {
+      this._built = true;
+      this._firma = "";
+      this.innerHTML = `<style>${FHT_CSS}${FRB_CSS}${FTN_CSS}${FPZ_CSS}</style>
+        <div class="fht tap" data-card>
+          <div class="fht-top"><span class="fpz-ics">${frbDisegno()}${ftnDisegno()}</span><span class="fht-pill" data-pill hidden></span></div>
+          <div class="fht-testo"><div class="fht-title" data-titolo></div>
+            <div class="fpz-righe" data-righe></div><div class="fht-sub" data-sub></div></div>
+        </div>
+        <div data-figli style="display:none"></div>`;
+      this.querySelector("[data-card]").addEventListener("click", () => { fhVibra(8); this._apri(); });
+      this._rimetti();
+      (this._figli || []).forEach(f => { f.hass = this._hass; });
+    }
+    if (this._firma === firma) return;
+    this._firma = firma;
+    const card = this.querySelector("[data-card]");
+    card.dataset.tono = tono;
+    card.dataset.pulisce = righe[0] && righe[0].lavora && this._robot ? "1" : "0";
+    card.dataset.lava = this._rigaTineco() && this._rigaTineco().lavora ? "1" : "0";
+    this.querySelector("[data-titolo]").textContent = this._cfg.name || "Pulizia";
+    this.querySelector("[data-righe]").innerHTML = righe.map(r =>
+      `<div class="fpz-r" data-c="${r.c}" style="--p-c:${{ verde: "#4ade80", ambra: "#ffb020", arancio: "#ff8a3d", rosso: "#ff5c5c", blu: "#5aa9ff" }[r.c] || "#93a1b0"}">
+        <i></i><small>${fhEsc(r.nome + (r.bat != null ? " · " + r.bat + "%" : ""))}</small><span>${fhEsc(r.t)}</span></div>`).join("");
+    this.querySelector("[data-sub]").textContent = sub;
+    const pill = this.querySelector("[data-pill]");
+    pill.hidden = !guai.length;
+    pill.innerHTML = guai.length ? `<ha-icon icon="mdi:alert-circle-outline"></ha-icon>${guai.length === 1 ? "1 avviso" : guai.length + " avvisi"}` : "";
+  }
+
+  _apri() {
+    if (!this._hass || !this._figli || !this._figli.length) return;
+    const f = fhFoglio(this._cfg.name || "Pulizia", !!this.closest(".fh-app.chiaro"));
+    this._fog = f;
+    const sheet = f.scrim.querySelector(".fhf-sheet");
+    if (sheet) sheet.style.maxWidth = "760px";
+    f.corpo.innerHTML = `<style>${FPZ_FOGLIO_CSS}</style><div class="fpz-due" data-due></div>
+      <div class="fhf-nota">Tocca una delle due per aprire tutto: mappa, stanze e comandi del robot; serbatoi, rullo e lavaggi della lavapavimenti.</div>`;
+    const due = f.corpo.querySelector("[data-due]");
+    this._figli.forEach(x => due.appendChild(x));
+    // Il tocco su una delle due tessere: prima la card torna a casa (nel
+    // pannello), poi apre il suo foglio. I tasti della tessera li lascio
+    // passare: li gestisce lei (Avvia, Pausa, Base, partenze automatiche).
+    due.addEventListener("click", e => {
+      if (e.target.closest("button")) return;
+      const fig = e.target.closest("faber-robot, faber-tineco");
+      if (!fig || typeof fig._apri !== "function") return;
+      e.stopPropagation();
+      e.preventDefault();
+      this._rimetti();
+      this._fog = null;
+      fhVibra(8);
+      fig._apri();
+    }, true);
+  }
+}
+customElements.define("faber-pulizia", FaberPulizia);
+
+// ===========================================================================
 // FABER PLAYER — casse Alexa, Fire TV, cassa del bagno
 // Una card per tutte: se ne passi piu d'una (entities) si sceglie la cassa
 // dalle chip in alto. I tasti sono quelli che l'apparecchio dichiara.
@@ -21684,6 +22166,10 @@ if (!existingCards.includes("faber-rifiuti")) window.customCards.push({ type: "f
 if (!existingCards.includes("faber-manuali")) window.customCards.push({ type: "faber-manuali", name: "Faber Manuali", description: "I libretti di casa: uno solo si apre al tocco, piu di uno aprono l'elenco.", preview: true,
   documentationURL: "https://github.com/cristianwebonline/ha-faber-home" });
 if (!existingCards.includes("faber-robot")) window.customCards.push({ type: "faber-robot", name: "Faber Robot", description: "Robot aspirapolvere: stato e comandi; il tocco apre mappa/stanze, modalità, base, scene e ricambi.", preview: true,
+  documentationURL: "https://github.com/cristianwebonline/ha-faber-home" });
+if (!existingCards.includes("faber-tineco")) window.customCards.push({ type: "faber-tineco", name: "Faber Tineco", description: "Lavapavimenti Tineco: stato, batteria, serbatoi, rullo, lavaggi e impostazioni.", preview: true,
+  documentationURL: "https://github.com/cristianwebonline/ha-faber-home" });
+if (!existingCards.includes("faber-pulizia")) window.customCards.push({ type: "faber-pulizia", name: "Faber Pulizia", description: "Robot e lavapavimenti in una tessera: il tocco apre le due card.", preview: true,
   documentationURL: "https://github.com/cristianwebonline/ha-faber-home" });
 if (!existingCards.includes("faber-player")) window.customCards.push({ type: "faber-player", name: "Faber Player", description: "Casse Alexa, Fire TV e altoparlanti con scelta della cassa.", preview: true,
   documentationURL: "https://github.com/cristianwebonline/ha-faber-home" });
