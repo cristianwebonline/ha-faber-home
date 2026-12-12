@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.180.0";
+const FH_VERSION = "0.180.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -20639,8 +20639,11 @@ class FaberTineco extends HTMLElement {
   }
   _collegata() {
     const h = this._hass, E = this._ent();
-    const g = E.stato && h.states[E.stato], on = E.online && h.states[E.online];
-    return !!g && !["unavailable", "unknown"].includes(g.state) && !(on && on.state === "off");
+    const g = E.stato && h.states[E.stato], on = E.online && h.states[E.online], b = E.batteria && h.states[E.batteria];
+    // Anche la batteria: dopo il reload lo stato torna subito, la batteria al
+    // primo giro di lettura (~15 s). «Ricollegato» solo quando c'è tutto.
+    return !!g && !["unavailable", "unknown"].includes(g.state) && !(on && on.state === "off")
+      && !(b && ["unavailable", "unknown"].includes(b.state));
   }
   async riconnetti() {
     if (!this._hass || (this._ric && this._ric.f === "vai")) return;
