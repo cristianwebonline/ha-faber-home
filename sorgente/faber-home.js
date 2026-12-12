@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.179.0";
+const FH_VERSION = "0.179.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -20452,6 +20452,7 @@ const FTN_FOGLIO_CSS = `
   .fhf-scrim.chiaro .ftn-dato{background:rgba(15,23,42,.045)}
   .ftn-dato small{font-size:10.5px;font-weight:800;opacity:.6;letter-spacing:.02em}
   .ftn-dato b{font-size:16px;font-weight:900;color:var(--d-c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ftn-quando{font-size:10.5px;font-weight:700;font-style:normal;opacity:.62;line-height:1.25}
   .ftn-barra{height:6px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:4px}
   .fhf-scrim.chiaro .ftn-barra{background:rgba(15,23,42,.1)}
   .ftn-barra i{display:block;height:100%;border-radius:99px;background:var(--d-c)}
@@ -20471,6 +20472,11 @@ class FaberTineco extends HTMLElement {
   getCardSize() { return 2; }
   set hass(h) {
     this._hass = h;
+    // Lo storico serve anche alla tessera (le letture dei serbatoi dell'ultimo
+    // lavaggio): si rilegge al primo giro e a ogni cambio di stato.
+    const g = this._cfg && this._cfg.entity && h.states[this._ent().stato];
+    const lc = g ? g.state + "|" + g.last_changed : "";
+    if (lc !== this._lcStoria) { this._lcStoria = lc; this._caricaStoria(true); }
     this._update();
     if (this._foglio && this._foglio.aperto()) this._disegnaFoglio();
   }
@@ -20521,8 +20527,23 @@ class FaberTineco extends HTMLElement {
     else { stato = "Pronta"; tono = "blu"; col = "#5aa9ff"; }
     const guai = [];
     const sp = this._s("sporca"), pu = this._s("pulita"), ru = this._s("rullo");
-    if (sp && sp.state === "full") guai.push({ i: "mdi:water-alert", t: "Acqua sporca piena", s: "svuota il serbatoio dell'acqua sporca" });
-    if (pu && pu.state === "empty") guai.push({ i: "mdi:water-off-outline", t: "Acqua pulita finita", s: "riempi il serbatoio dell'acqua pulita" });
+    // SERBATOI (12/12/26, Cristian: «mi dice acqua pulita piena ma è vuoto»).
+    // La Tineco li segnala solo MENTRE LAVA: «pulita finita» e «sporca piena»
+    // sono avvisi che alza la macchina accesa (bit e2 64/256 dell'integrazione);
+    // senza avviso l'integrazione scrive «full»/«clean» per forza, e da ferma
+    // tiene l'ultimo valore anche dopo che il serbatoio è stato svuotato o
+    // riempito. Quindi: il valore vale solo a macchina accesa; da ferma si dice
+    // quello letto all'ultimo lavaggio, con l'ora (this._letture, dallo storico).
+    const vivo = lava && !offline;
+    const L = vivo ? null : this._letture;
+    const pulita = vivo && pu ? { s: pu.state, adesso: true } : L && L.pulita ? L.pulita : null;
+    const sporca = vivo && sp ? { s: sp.state, adesso: true } : L && L.sporca ? L.sporca : null;
+    const recente = x => x && (x.adesso || Date.now() - x.t < 12 * 3600000);
+    const allUlt = x => x.adesso ? "" : " all'ultimo " + (x.cosa === "self_cleaning" ? "giro di autopulizia" : "lavaggio");
+    if (sporca && sporca.s === "full" && recente(sporca)) guai.push({ i: "mdi:water-alert", t: "Acqua sporca piena" + allUlt(sporca),
+      s: sporca.adesso ? "svuota il serbatoio dell'acqua sporca" : fhQuando(new Date(sporca.t).toISOString()) + ": svuotala, se non l'hai già fatto" });
+    if (pulita && pulita.s === "empty" && recente(pulita)) guai.push({ i: "mdi:water-off-outline", t: "Acqua pulita finita" + allUlt(pulita),
+      s: pulita.adesso ? "riempi il serbatoio dell'acqua pulita" : fhQuando(new Date(pulita.t).toISOString()) + ": riempila, se non l'hai già fatto" });
     if (ru && ru.state !== "normal") guai.push({ i: "mdi:rotate-3d-variant", t: "Rullo " + (FTN_RULLO[ru.state] || ru.state).toLowerCase(),
       s: ru.state === "stuck" ? "il rullo non gira: toglilo e liberalo" : "togli il rullo e puliscilo" });
     if (bat != null && bat < 20 && !carica && !lava) guai.push({ i: "mdi:battery-alert-variant-outline", t: "Batteria bassa", s: "rimettila in base a caricare" });
@@ -20530,7 +20551,7 @@ class FaberTineco extends HTMLElement {
     const da = grezzo && grezzo.last_changed ? Date.parse(grezzo.last_changed) : null;
     // Cosa non si sa: le entita che Home Assistant non raggiunge, dette a parte.
     const ignoti = ["stato", "batteria", "pulita", "sporca", "rullo"].filter(k => this._ent()[k] && !this._s(k));
-    return { stato, tono, col, lava, bat, carica, offline, guai, da, ignoti, sp, pu, ru, grezzo };
+    return { stato, tono, col, lava, vivo, bat, carica, offline, guai, da, ignoti, sp, pu, ru, grezzo, pulita, sporca };
   }
 
   _update() {
@@ -20539,12 +20560,13 @@ class FaberTineco extends HTMLElement {
     let sub = "";
     if (r.guai.length) sub = r.guai[0].t + ": " + r.guai[0].s;
     else if (r.offline) sub = "Home Assistant non la raggiunge adesso";
-    else {
+    else if (r.vivo) {
       const p = [];
-      if (r.pu) p.push(r.pu.state === "full" ? "Acqua pulita piena" : "Acqua pulita finita");
-      if (r.sp) p.push(r.sp.state === "clean" ? "sporca vuota" : "sporca piena");
+      if (r.pu) p.push(r.pu.state === "empty" ? "Acqua pulita finita" : "C'è acqua pulita");
+      if (r.sp) p.push(r.sp.state === "full" ? "sporca piena" : "sporca non piena");
       sub = p.join(" · ");
     }
+    else if (r.pu || r.sp) sub = "Serbatoi: si vedono quando lava";
     const firma = [r.stato, r.tono, r.bat, r.carica, sub].join("|");
     if (!this._built) {
       this._built = true;
@@ -20593,13 +20615,23 @@ class FaberTineco extends HTMLElement {
     const sotto = [r.offline ? "Home Assistant non la raggiunge adesso" : "", da].filter(Boolean).join(" · ");
     const dato = (t, v, c, extra) => `<div class="ftn-dato" style="--d-c:${c}"><small>${t}</small><b>${fhEsc(v)}</b>${extra || ""}</div>`;
     const batC = r.bat == null ? "#93a1b0" : r.bat < 20 ? "#ff8a3d" : r.carica ? "#5aa9ff" : "#4ade80";
+    // Un serbatoio: a macchina accesa il valore di adesso; da ferma quello letto
+    // all'ultimo lavaggio con l'ora, oppure «Non si sa» (la Tineco li dice solo
+    // mentre lava). Mai «Piena»/«Vuota» come se fosse vero adesso.
+    const serb = (t, k, x, male, ora, prima) => {
+      if (!r[k]) return dato(t, "non so", "#93a1b0");
+      if (!x) return dato(t, "Non si sa", "#93a1b0", `<em class="ftn-quando">si vede quando lava</em>`);
+      const brutto = x.s === male;
+      if (x.adesso) return dato(t, brutto ? ora[1] : ora[0], brutto ? "#ff8a3d" : "#4ade80", `<em class="ftn-quando">letto adesso</em>`);
+      const cosa = x.cosa === "self_cleaning" ? "all'ultima autopulizia" : "all'ultimo lavaggio";
+      return dato(t, brutto ? prima[1] : prima[0], brutto ? "#ff8a3d" : "#93a1b0",
+        `<em class="ftn-quando">${cosa}, ${fhEsc(fhQuando(new Date(x.t).toISOString()))}</em>`);
+    };
     const datiHTML = [
       dato(r.carica ? "Batteria · in carica" : "Batteria", r.bat == null ? "non so" : r.bat + "%", batC,
         r.bat == null ? "" : `<div class="ftn-barra"><i style="width:${Math.max(3, Math.min(100, r.bat))}%"></i></div>`),
-      dato("Acqua pulita", !r.pu ? "non so" : r.pu.state === "full" ? "Piena" : r.pu.state === "empty" ? "Finita" : r.pu.state,
-        !r.pu ? "#93a1b0" : r.pu.state === "empty" ? "#ff8a3d" : "#4ade80"),
-      dato("Acqua sporca", !r.sp ? "non so" : r.sp.state === "clean" ? "Vuota" : r.sp.state === "full" ? "Piena" : r.sp.state,
-        !r.sp ? "#93a1b0" : r.sp.state === "full" ? "#ff8a3d" : "#4ade80"),
+      serb("Acqua pulita", "pu", r.pulita, "empty", ["C'è acqua", "Finita"], ["C'era acqua", "Era finita"]),
+      serb("Acqua sporca", "sp", r.sporca, "full", ["Non piena", "Piena"], ["Non era piena", "Era piena"]),
       dato("Rullo", !r.ru ? "non so" : FTN_RULLO[r.ru.state] || r.ru.state, !r.ru ? "#93a1b0" : r.ru.state === "normal" ? "#4ade80" : "#ff8a3d"),
     ].join("");
     const riga = (ic, c, t, s, info, val) => `<div class="fhf-riga${info ? " cliccabile" : ""}" style="--r-c:${c}"${info ? ` data-info="${info}"` : ""}>
@@ -20633,6 +20665,7 @@ class FaberTineco extends HTMLElement {
       <div class="ftn-big" style="--s-c:${r.guai.length ? "#ff8a3d" : r.col};--t-c:${r.col}">${ftnDisegno()}<div><b>${fhEsc(r.stato)}</b>${sotto ? `<small>${fhEsc(sotto)}</small>` : ""}</div></div>
       ${guaiHTML ? `<div class="fhf-sez"><h4>Da fare</h4>${guaiHTML}</div>` : ""}
       <div class="ftn-dati">${datiHTML}</div>${ignoti}
+      ${(r.pu || r.sp) && !r.vivo ? `<div class="fhf-nota">I serbatoi la Tineco li dice solo mentre lava: da ferma Home Assistant non sa se li hai riempiti o svuotati. L'acqua sporca la segna piena solo quando è quasi all'orlo.</div>` : ""}
       <div class="fhf-sez"><h4>Lavaggi</h4>${lavHTML}</div>
       ${impHTML ? `<div class="fhf-sez"><h4>Impostazioni dell'app Tineco</h4>${impHTML}
         <div class="fhf-nota">Tocca una riga per aprire la scheda di Home Assistant e cambiarla. La lavapavimenti non si fa partire da qui: si accende a mano, e l'autopulizia si avvia dalla base.</div></div>` : ""}`;
@@ -20643,19 +20676,23 @@ class FaberTineco extends HTMLElement {
 
   // Lo storico dello stato (7 giorni): i tratti in cui ha lavato o si e
   // autopulita. Pause sotto i 2 minuti fanno parte dello stesso lavaggio.
-  async _caricaStoria() {
-    const id = this._ent().stato;
+  async _caricaStoria(forza) {
+    const E = this._ent(), id = E.stato;
     if (!id || !this._hass) return;
-    if (this._storia && Date.now() - (this._storiaTs || 0) < 120000) { this._disegnaFoglio(); return; }
+    if (!forza && this._storia && Date.now() - (this._storiaTs || 0) < 120000) { this._disegnaFoglio(); return; }
+    if (this._storiaInCorso) { if (forza) this._storiaAncora = true; return; }
     this._storiaTs = Date.now();
+    this._storiaInCorso = true;
     try {
       const fine = new Date(), inizio = new Date(fine.getTime() - 7 * 86400000);
+      const ids = [id, E.pulita, E.sporca].filter(Boolean);
       const res = await this._hass.callWS({ type: "history/history_during_period", start_time: inizio.toISOString(),
-        end_time: fine.toISOString(), entity_ids: [id], minimal_response: true, no_attributes: true, significant_changes_only: false });
-      const p = ((res && res[id]) || []).map(x => ({
+        end_time: fine.toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false });
+      const punti = eid => ((res && res[eid]) || []).map(x => ({
         t: x.lu !== undefined ? x.lu * 1000 : new Date(x.last_updated || x.last_changed || x.lc).getTime(),
         s: x.s !== undefined ? x.s : x.state,
       })).filter(x => isFinite(x.t)).sort((a, b) => a.t - b.t);
+      const p = punti(id);
       const tratti = [];
       p.forEach((x, i) => {
         if (!["in_operation", "self_cleaning"].includes(x.s)) return;
@@ -20666,10 +20703,31 @@ class FaberTineco extends HTMLElement {
       });
       tratti.dal = p.length ? p[0].t : null;
       this._storia = tratti;
+      // Le letture dei serbatoi nell'ultimo giro (lavaggio o autopulizia): se in
+      // quel giro è comparso l'avviso (pulita finita / sporca piena) vale quello,
+      // con la sua ora; se no il valore alla fine del giro. 20 s di margine
+      // dopo la fine: l'integrazione legge ogni 15 s.
+      const ult = tratti.filter(x => !x.inCorso).pop();
+      const lettura = (eid, male) => {
+        if (!eid || !ult) return null;
+        const q = punti(eid).filter(x => !["unavailable", "unknown"].includes(x.s));
+        const prima = q.filter(x => x.t <= ult.inizio).pop();
+        const dentro = q.filter(x => x.t > ult.inizio && x.t <= ult.fine + 20000);
+        const brutto = dentro.find(x => x.s === male) || (prima && prima.s === male && dentro.length === 0 ? { s: male, t: ult.inizio } : null);
+        if (brutto) return { s: male, t: Math.max(brutto.t, ult.inizio), cosa: ult.s };
+        const v = dentro.length ? dentro[dentro.length - 1] : prima;
+        return v ? { s: v.s, t: ult.fine, cosa: ult.s } : null;
+      };
+      this._letture = ult ? { pulita: lettura(E.pulita, "empty"), sporca: lettura(E.sporca, "full") } : null;
     } catch (e) {
       this._storia = [];
+      this._letture = null;
     }
+    this._storiaInCorso = false;
+    if (this._storiaAncora) { this._storiaAncora = false; this._caricaStoria(true); }
     this._fogHTML = "";
+    this._firma = "";
+    this._update();
     if (this._foglio && this._foglio.aperto()) this._disegnaFoglio();
   }
 }
