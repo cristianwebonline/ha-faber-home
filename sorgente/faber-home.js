@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.180.1";
+const FH_VERSION = "0.180.2";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -18580,6 +18580,13 @@ customElements.define("faber-manuali-editor", FaberManualiEditor);
 // meno cose del robot camere e il suo foglio e piu corto, non pieno di tasti
 // morti.
 // ===========================================================================
+// 12/12/26: la Dreame dice "paused" anche col robot IN BASE quando la base ha
+// un lavaggio panni in sospeso (washing_paused, es. acqua pulita finita). Se
+// l'attributo docked dice che e in base, per la card e "In base".
+function frbStatoVero(st) {
+  if (!st) return "unavailable";
+  return (st.state === "paused" && st.attributes && st.attributes.docked === true) ? "docked" : st.state;
+}
 const FRB_STATI = { cleaning: "Sta pulendo", docked: "In base", returning: "Torna alla base", paused: "In pausa",
   idle: "Fermo", error: "Errore", unavailable: "Non raggiungibile", unknown: "Sconosciuto" };
 const FRB_CSS = `
@@ -19482,11 +19489,11 @@ class FaberRobot extends HTMLElement {
     const st = h.states[this._cfg.entity];
     const f = {};
     f.nome = this._nome();
-    f.stato = st ? (FRB_STATI[st.state] || st.state) : "non risponde";
+    f.stato = st ? (FRB_STATI[frbStatoVero(st)] || st.state) : "non risponde";
     // Se la base sta lavorando, "in base" non e la risposta giusta a "cosa
     // stai facendo": vale per la chat del robot e per la riga della Home.
     const bAdesso = this._baseAdesso();
-    if (bAdesso && (!st || ["docked", "idle", "paused", "unknown"].includes(st.state))) f.stato = bAdesso.t;
+    if (bAdesso && (!st || ["docked", "idle", "paused", "unknown"].includes(frbStatoVero(st)))) f.stato = bAdesso.t;
     const prog = this._programma();
     f.programma = prog.testo || "";
     f.fase = prog.fase || "";
@@ -19919,12 +19926,12 @@ class FaberRobot extends HTMLElement {
     if (!h) return;
     const st = h.states[this._cfg.entity];
     const f = st ? Number(st.attributes.supported_features) || 0 : 0;
-    const stato = st ? st.state : "unavailable";
+    const stato = frbStatoVero(st);
     const tono = { cleaning: "verde", returning: "ambra", paused: "ambra", error: "rosso", unavailable: "grigio" }[stato] || "blu";
     const bat = st ? this._batteria(st) : null;
     const pulisce = stato === "cleaning";
     const tasti = [];
-    if (st && !pulisce && (f & 8192)) tasti.push({ k: "start", i: "mdi:play", t: stato === "paused" ? "Riprendi" : "Avvia", pieno: true });
+    if (st && !pulisce && (f & 8192)) tasti.push({ k: "start", i: "mdi:play", t: (st && st.state === "paused") ? "Riprendi" : "Avvia", pieno: true });
     const dp = this._doppia();
     if (st && dp && !dp.inCorso && stato === "docked") tasti.push({ k: "doppia", i: "mdi:water-plus", t: "Aspira + lava" });
     if (pulisce && (f & 4)) tasti.push({ k: "pause", i: "mdi:pause", t: "Pausa", pieno: true });
@@ -20062,7 +20069,7 @@ class FaberRobot extends HTMLElement {
   _disegnaFoglio() {
     const h = this._hass;
     const st = h.states[this._cfg.entity];
-    const stato = st ? st.state : "unavailable";
+    const stato = frbStatoVero(st);
     const f = st ? Number(st.attributes.supported_features) || 0 : 0;
     const pulisce = stato === "cleaning";
     const col = { cleaning: "#4ade80", returning: "#ffb020", paused: "#ffb020", error: "#ff5c5c", unavailable: "#93a1b0" }[stato] || "#5aa9ff";
@@ -20125,7 +20132,7 @@ class FaberRobot extends HTMLElement {
     const nStanze = this._sel.size;
     if (st && !pulisce && (f & 8192)) {
       if (nStanze && stato !== "paused") cmd.push({ c: "stanze", i: "mdi:floor-plan", t: nStanze === 1 ? "Pulisci la stanza" : "Pulisci " + nStanze + " stanze", pieno: true });
-      else cmd.push({ c: "start", i: "mdi:play", t: stato === "paused" ? "Riprendi" : "Pulisci tutto", pieno: true });
+      else cmd.push({ c: "start", i: "mdi:play", t: (st && st.state === "paused") ? "Riprendi" : "Pulisci tutto", pieno: true });
       const dp = this._doppia();
       if (dp && !dp.inCorso && stato === "docked") cmd.push({ c: "doppia", i: "mdi:water-plus", t: "Aspira e poi lava", pieno: true });
     }
@@ -20955,11 +20962,12 @@ class FaberPulizia extends HTMLElement {
     const st = h.states[this._cfg.robot.entity];
     const nome = this._cfg.robot.corto || "Robot";
     if (!st || ["unavailable", "unknown"].includes(st.state)) return { nome, t: "non risponde", c: "grigio", guaio: null, lavora: false };
-    let t = FRB_STATI[st.state] || st.state, bat = null, guaio = null;
-    try { const b = el._baseAdesso(); if (b && ["docked", "idle", "paused"].includes(st.state)) t = b.t; } catch (e) { /* niente */ }
+    const sv = frbStatoVero(st);
+    let t = FRB_STATI[sv] || sv, bat = null, guaio = null;
+    try { const b = el._baseAdesso(); if (b && ["docked", "idle", "paused"].includes(sv)) t = b.t; } catch (e) { /* niente */ }
     try { bat = el._batteria(st); } catch (e) { bat = null; }
     try { guaio = el.guaioBase(); } catch (e) { guaio = null; }
-    const c = { cleaning: "verde", returning: "ambra", paused: "ambra", error: "rosso" }[st.state] || "blu";
+    const c = { cleaning: "verde", returning: "ambra", paused: "ambra", error: "rosso" }[sv] || "blu";
     if (st.state === "error") guaio = guaio || { t: "Robot in errore", s: "" };
     return { nome, t, bat, c, guaio, lavora: st.state === "cleaning" };
   }
