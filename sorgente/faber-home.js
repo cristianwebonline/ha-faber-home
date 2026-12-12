@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.180.2";
+const FH_VERSION = "0.181.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -19243,6 +19243,34 @@ class FaberRobot extends HTMLElement {
     const s = id && this._hass && this._hass.states[id];
     return s ? { id, inCorso: s.state === "on" } : null;
   }
+  // Stato per la card: "paused" in base (Dreame: attributo docked; robot camere:
+  // in carica) vale "docked". Il lavoro sospeso resta in st.state.
+  _statoVero(st) {
+    let s = frbStatoVero(st);
+    if (s === "paused") {
+      const c = this._st("sensor:charging_state") || this._st("sensor:charging_status");
+      if (c && ["Charging", "charging"].includes(c.state)) s = "docked";
+    }
+    return s;
+  }
+  // 12/12/26, Cristian: «invece di riprendere fallo ripartire da zero, cosi non
+  // si blocca». Chiude il lavoro sospeso e fa un giro nuovo. Col robot sala
+  // passa dallo script «aspira e poi lava», che fa gia stop + partenza.
+  _daCapo() {
+    const h = this._hass, ent = this._cfg.entity;
+    if (!h) return;
+    if (this._cfg.doppia) { h.callService("script", "turn_on", { entity_id: this._cfg.doppia }); return; }
+    h.callService("vacuum", "stop", { entity_id: ent });
+    let n = 0;
+    const t = setInterval(() => {
+      n++;
+      const s = this._hass && this._hass.states[ent];
+      if (!s || s.state !== "paused" || n >= 15) {
+        clearInterval(t);
+        setTimeout(() => { if (this._hass) this._hass.callService("vacuum", "start", { entity_id: ent }); }, 3000);
+      }
+    }, 2000);
+  }
   // IL PROGRAMMA E LA FASE.
   // "Prima aspira, poi lava" e un'IMPOSTAZIONE del robot, non un comando:
   // senza vederla scritta non si capisce se e attiva. Mentre il robot lavora
@@ -19489,11 +19517,11 @@ class FaberRobot extends HTMLElement {
     const st = h.states[this._cfg.entity];
     const f = {};
     f.nome = this._nome();
-    f.stato = st ? (FRB_STATI[frbStatoVero(st)] || st.state) : "non risponde";
+    f.stato = st ? (FRB_STATI[this._statoVero(st)] || st.state) : "non risponde";
     // Se la base sta lavorando, "in base" non e la risposta giusta a "cosa
     // stai facendo": vale per la chat del robot e per la riga della Home.
     const bAdesso = this._baseAdesso();
-    if (bAdesso && (!st || ["docked", "idle", "paused", "unknown"].includes(frbStatoVero(st)))) f.stato = bAdesso.t;
+    if (bAdesso && (!st || ["docked", "idle", "paused", "unknown"].includes(this._statoVero(st)))) f.stato = bAdesso.t;
     const prog = this._programma();
     f.programma = prog.testo || "";
     f.fase = prog.fase || "";
@@ -19926,14 +19954,23 @@ class FaberRobot extends HTMLElement {
     if (!h) return;
     const st = h.states[this._cfg.entity];
     const f = st ? Number(st.attributes.supported_features) || 0 : 0;
-    const stato = frbStatoVero(st);
+    const stato = this._statoVero(st);
+    const sospeso = !!st && st.state === "paused";
     const tono = { cleaning: "verde", returning: "ambra", paused: "ambra", error: "rosso", unavailable: "grigio" }[stato] || "blu";
     const bat = st ? this._batteria(st) : null;
     const pulisce = stato === "cleaning";
     const tasti = [];
-    if (st && !pulisce && (f & 8192)) tasti.push({ k: "start", i: "mdi:play", t: (st && st.state === "paused") ? "Riprendi" : "Avvia", pieno: true });
+    // Un lavoro sospeso non si riprende mai in base: si riparte da capo. Fuori
+    // dalla base (fermo a meta stanza) restano tutte e due le scelte.
+    if (st && !pulisce && (f & 8192)) {
+      if (!sospeso) tasti.push({ k: "start", i: "mdi:play", t: "Avvia", pieno: true });
+      else {
+        if (stato !== "docked") tasti.push({ k: "start", i: "mdi:play", t: "Riprendi", pieno: true });
+        tasti.push({ k: "dacapo", i: "mdi:restart", t: "Riparti da capo", pieno: stato === "docked" });
+      }
+    }
     const dp = this._doppia();
-    if (st && dp && !dp.inCorso && stato === "docked") tasti.push({ k: "doppia", i: "mdi:water-plus", t: "Aspira + lava" });
+    if (st && dp && !dp.inCorso && !sospeso && stato === "docked") tasti.push({ k: "doppia", i: "mdi:water-plus", t: "Aspira + lava" });
     if (pulisce && (f & 4)) tasti.push({ k: "pause", i: "mdi:pause", t: "Pausa", pieno: true });
     else if (pulisce && (f & 8)) tasti.push({ k: "stop", i: "mdi:stop", t: "Ferma", pieno: true });
     if (st && stato !== "docked" && (f & 16)) tasti.push({ k: "return_to_base", i: "mdi:home-import-outline", t: "Base" });
@@ -20005,7 +20042,8 @@ class FaberRobot extends HTMLElement {
       }
       // script.turn_on e non script.<nome>: lo script aspetta la fine del giro,
       // e il tocco non deve restare appeso per un'ora.
-      if (b.dataset.k === "doppia") this._hass.callService("script", "turn_on", { entity_id: this._cfg.doppia });
+      if (b.dataset.k === "dacapo") this._daCapo();
+      else if (b.dataset.k === "doppia") this._hass.callService("script", "turn_on", { entity_id: this._cfg.doppia });
       else this._hass.callService("vacuum", b.dataset.k, { entity_id: this._cfg.entity });
     }));
   }
@@ -20069,7 +20107,8 @@ class FaberRobot extends HTMLElement {
   _disegnaFoglio() {
     const h = this._hass;
     const st = h.states[this._cfg.entity];
-    const stato = frbStatoVero(st);
+    const stato = this._statoVero(st);
+    const sospeso = !!st && st.state === "paused";
     const f = st ? Number(st.attributes.supported_features) || 0 : 0;
     const pulisce = stato === "cleaning";
     const col = { cleaning: "#4ade80", returning: "#ffb020", paused: "#ffb020", error: "#ff5c5c", unavailable: "#93a1b0" }[stato] || "#5aa9ff";
@@ -20131,10 +20170,13 @@ class FaberRobot extends HTMLElement {
     const cmd = [];
     const nStanze = this._sel.size;
     if (st && !pulisce && (f & 8192)) {
-      if (nStanze && stato !== "paused") cmd.push({ c: "stanze", i: "mdi:floor-plan", t: nStanze === 1 ? "Pulisci la stanza" : "Pulisci " + nStanze + " stanze", pieno: true });
-      else cmd.push({ c: "start", i: "mdi:play", t: (st && st.state === "paused") ? "Riprendi" : "Pulisci tutto", pieno: true });
+      if (sospeso) {
+        if (stato !== "docked") cmd.push({ c: "start", i: "mdi:play", t: "Riprendi", pieno: true });
+        cmd.push({ c: "dacapo", i: "mdi:restart", t: "Riparti da capo", pieno: true });
+      } else if (nStanze) cmd.push({ c: "stanze", i: "mdi:floor-plan", t: nStanze === 1 ? "Pulisci la stanza" : "Pulisci " + nStanze + " stanze", pieno: true });
+      else cmd.push({ c: "start", i: "mdi:play", t: "Pulisci tutto", pieno: true });
       const dp = this._doppia();
-      if (dp && !dp.inCorso && stato === "docked") cmd.push({ c: "doppia", i: "mdi:water-plus", t: "Aspira e poi lava", pieno: true });
+      if (dp && !dp.inCorso && !sospeso && stato === "docked") cmd.push({ c: "doppia", i: "mdi:water-plus", t: "Aspira e poi lava", pieno: true });
     }
     if (pulisce && (f & 4)) cmd.push({ c: "pause", i: "mdi:pause", t: "Pausa", pieno: true });
     else if (pulisce && (f & 8)) cmd.push({ c: "stop", i: "mdi:stop", t: "Ferma", pieno: true });
@@ -20359,6 +20401,9 @@ class FaberRobot extends HTMLElement {
       this._sel.clear();
       fatto();
       this._disegnaFoglio();
+    } else if (b.dataset.cmd === "dacapo") {
+      this._daCapo();
+      fatto();
     } else if (b.dataset.cmd === "doppia") {
       if (!this._cfg.doppia) return;
       h.callService("script", "turn_on", { entity_id: this._cfg.doppia });
@@ -20962,7 +21007,7 @@ class FaberPulizia extends HTMLElement {
     const st = h.states[this._cfg.robot.entity];
     const nome = this._cfg.robot.corto || "Robot";
     if (!st || ["unavailable", "unknown"].includes(st.state)) return { nome, t: "non risponde", c: "grigio", guaio: null, lavora: false };
-    const sv = frbStatoVero(st);
+    const sv = el._statoVero ? el._statoVero(st) : frbStatoVero(st);
     let t = FRB_STATI[sv] || sv, bat = null, guaio = null;
     try { const b = el._baseAdesso(); if (b && ["docked", "idle", "paused"].includes(sv)) t = b.t; } catch (e) { /* niente */ }
     try { bat = el._batteria(st); } catch (e) { bat = null; }
