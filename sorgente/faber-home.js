@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.181.0";
+const FH_VERSION = "0.182.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -13726,10 +13726,16 @@ class FaberClima extends HTMLElement {
           <path d="M3 4h18v20l-9 8-9-8z" class="fks-silo-c"/></svg>` : `<ha-icon class="fks-pelico" icon="mdi:fire"></ha-icon>`;
       // Con la corrente: in grande quanto costa OGGI la stufa (pellet + corrente).
       const cOggi = !conSerb && this._pelConLuce(pl) ? this._pelCosti(pl, pl.oggi, pl.kwh_oggi) : null;
+      // 13/12/26 (Cristian: «quello che vedo sembra orario»): con `consumo` nella
+      // config si dice in chiaro cosa è il tasso di adesso (kg/h) e cosa è il
+      // pellet BRUCIATO oggi (kg = kg/h della fiamma × tempo con la fiamma accesa).
+      const ora = !conSerb ? this._pelOra(pl) : null;
       const titolo = conSerb ? `${liv == null ? "--" : kg(liv) + " kg"}${ore && liv ? ` · circa ${Math.round(ore)} h` : ""}`
+        : ora ? `Bruciato oggi ${kg(oggi)} kg${eur(pl.oggi) ? " · " + eur(pl.oggi) : ""}`
         : cOggi ? `Oggi ${fhEur(cOggi.tot)} · ${kg(oggi)} kg`
         : `Oggi ${kg(oggi)} kg${eur(pl.oggi) ? " · " + eur(pl.oggi) : ""}`;
       const sotto = conSerb ? `oggi ${kg(oggi)} kg${eur(pl.oggi) ? " · " + eur(pl.oggi) : ""}`
+        : ora ? `Consumo ora ${ora.testoCorto}`
         : cOggi ? `pellet ${fhEur(cOggi.pel)} + corrente ${fhEur(cOggi.luce)}`
         : `settimana ${kg(sett)} kg · mese ${kg(mese)} kg`;
       pelHTML = `<div class="fks-pel">
@@ -13739,9 +13745,10 @@ class FaberClima extends HTMLElement {
         ${pl.carica ? `<button type="button" class="fks-sacco" data-rsacco><ha-icon icon="mdi:sack"></ha-icon>Sacco</button>` : ""}
       </div>
       ${ap.pel ? `<div class="fks-pelper">
+        ${ora ? ora.html : ""}
         ${this._pelTabella(pl)}
         ${pl.sacchi || pl.carica ? `<span>${sacchi ? `${sacchi} ${sacchi === 1 ? "sacco" : "sacchi"} caricati${prSacco ? " · " + fhEur(sacchi * prSacco) : ""}` : "Nessun sacco segnato: tocca «Sacco» quando carichi"}</span>` : ""}
-        ${!conSerb ? `<span>Stima dai kg/h di scheda della stufa per ogni potenza.</span>` : ""}
+        ${!conSerb ? (ora ? ora.formula : `<span>Stima dai kg/h di scheda della stufa per ogni potenza.</span>`) : ""}
         ${corr != null ? `<span>${Math.abs(corr - 1) < 0.05 ? "I sacchi confermano la stima." : `Stima ${corr > 1 ? "bassa" : "alta"} del ${Math.round(Math.abs(corr - 1) * 100)}%: correzione suggerita ×${corr.toLocaleString("it-IT")} (non applicata)`}</span>` : ""}
       </div>` : ""}`;
     }
@@ -13943,6 +13950,36 @@ class FaberClima extends HTMLElement {
 
   // Corrente della stufa (09/12/26 sera): regola.pellet.kwh_oggi/_settimana/_mese/
   // _totale (contatori kWh della presa) + prezzo_kwh (aiutante €/kWh).
+  // 13/12/26: «Consumo ora» (tasso, kg/h) separato dal pellet bruciato (kg).
+  // Serve `regola.pellet.consumo` (sensore kg/h: >0 solo quando brucia davvero).
+  // Facoltativo `kg_h`: prefisso degli aiutanti kg/h per fiamma (…_1 … _5) per
+  // scrivere l'equazione con i numeri veri.
+  _pelOra(pl) {
+    if (!pl || !pl.consumo || !this._hass.states[pl.consumo]) return null;
+    const r = (this._cfg && this._cfg.regola) || {};
+    const kgh = this._pelN(pl.consumo);
+    const f2 = x => x.toLocaleString("it-IT", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const pot = this._pelN(r.potenza), pk = pl.prezzo_kg ? this._pelN(pl.prezzo_kg) : this._pelPrezzoKg(pl);
+    const acc = r.acceso && this._hass.states[r.acceso] ? this._hass.states[r.acceso].state : null;
+    const w = this._pelN(this._cfg.power);
+    let corto, perche;
+    if (kgh != null && kgh > 0) {
+      corto = `${f2(kgh)} kg/h${pot != null ? ` · fiamma ${pot}` : ""}`;
+      perche = `${pot != null ? `fiamma ${pot}` : "fiamma accesa"}${pk != null ? ` · ${fhEur(kgh * pk)}/h` : ""}`;
+    } else {
+      perche = acc === "off" ? "stufa spenta" : w != null && w >= 150 ? "in accensione (non contata)" : w != null && w <= 25 ? "fiamma ferma" : acc === "on" ? "non brucia" : "spenta";
+      corto = `0 kg/h · ${perche}`;
+    }
+    const html = `<div class="fks-pora"><span>Consumo ora</span><b>${kgh != null && kgh > 0 ? f2(kgh) : "0"} kg/h</b><small>${fhEsc(perche)}</small></div>`;
+    let tab = "";
+    if (pl.kg_h) {
+      const v = [1, 2, 3, 4, 5].map(n => { const x = this._pelN(pl.kg_h + n); return x == null ? null : `${n}: ${f2(x)}`; });
+      if (v.every(Boolean)) tab = ` kg/h di scheda per fiamma ${v.join(" · ")}.`;
+    }
+    const formula = `<span class="fks-pform"><b>Bruciato</b> = kg/h della fiamma × tempo con la fiamma accesa, sommato minuto per minuto.${tab} Non contati: l'accensione (circa 10 min) e i minuti con Home Assistant fermo. È una stima di scheda, non pesata.</span>`;
+    return { kgh, testoCorto: corto, html, formula };
+  }
+
   _pelConLuce(pl) {
     const z = pl && pl.prezzo_kwh && this._hass.states[pl.prezzo_kwh];
     return !!(z && isFinite(Number(z.state)) && (pl.kwh_oggi || pl.kwh_totale));
@@ -15030,6 +15067,11 @@ const FK_CSS = `
   .fks-sacco ha-icon{--mdc-icon-size:17px}
   .fks-pelper{display:flex;flex-direction:column;gap:5px;padding:4px 4px 0;font-size:12px;font-weight:700;opacity:.85}
   .fks-pelper b{font-weight:900}
+  .fks-pora{display:flex;align-items:baseline;gap:8px;padding:7px 10px;border-radius:12px;background:rgba(255,138,76,.1);border:1px solid rgba(255,138,76,.28);font-variant-numeric:tabular-nums}
+  .fks-pora>span{font-weight:800;white-space:nowrap}
+  .fks-pora>b{font-size:14px;white-space:nowrap}
+  .fks-pora>small{flex:1;min-width:0;text-align:right;opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fks-pform{font-size:10.5px;line-height:1.4;opacity:.7}
   .fks-peltab{display:flex;flex-direction:column;gap:0;font-variant-numeric:tabular-nums}
   .fks-ptr{display:grid;grid-template-columns:minmax(0,1.15fr) repeat(2,minmax(0,1fr));gap:6px;align-items:baseline;padding:5px 0;border-top:1px solid rgba(255,255,255,.07)}
   .fks-peltab.ore .fks-ptr{grid-template-columns:minmax(0,1.15fr) repeat(3,minmax(0,1fr))}
