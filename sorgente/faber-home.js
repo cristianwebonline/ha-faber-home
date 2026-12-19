@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.182.0";
+const FH_VERSION = "0.183.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -12959,7 +12959,32 @@ class FaberClima extends HTMLElement {
       const accSt = r && r.acceso ? this._hass.states[r.acceso] : null;
       const daSec = accSt && accSt.last_changed ? (Date.now() - Date.parse(accSt.last_changed)) / 1000 : 9999;
       const cosa = tipoDisegno === "stufa" ? "la stufa" : "il climatizzatore";
-      if (accSt && daSec < 180) {
+      // 19/12/26: con la sala gia calda il termostato va in Caldo ma NON manda
+      // l'accensione, e sembrava un tasto rotto. Si dice, e si offre di alzare la voluta.
+      const tol = r ? Number(r.tolleranza ?? 0.3) : 0;
+      const num = v => v != null && isFinite(Number(v));
+      if (r && accSt && accSt.state === "off" && !acceso && num(ora) && num(obiettivo)
+          && Number(ora) > Number(obiettivo) - tol + 1e-6) {
+        const g = v => (Math.round(Number(v) * 10) / 10).toLocaleString("it-IT");
+        const su = Math.ceil(Number(ora) + tol - 1e-6);
+        const recente = daSec < 180 ? "Attenzione: la stufa è stata spenta da meno di 3 minuti, riaccenderla adesso la fa ripartire da capo. " : "";
+        const puo = su <= (a.max_temp ?? 35);
+        this._confirm(`${recente}La sala è a ${g(ora)}° e la voluta è ${g(obiettivo)}°: così la stufa non si accende adesso, parte da sola a ${g(Number(obiettivo) - tol)}°.`, fai, {
+          si: "Lascia in attesa",
+          altro: puo ? { t: `Accendi ora (voluta a ${su}°)`, fai: async () => {
+            fhVibra();
+            const id = this._cfg.climate;
+            try {
+              // Prima la voluta, poi Caldo: parte un solo comando di accensione.
+              await this._hass.callService("climate", "set_temperature", { entity_id: id, temperature: su });
+              await this._hass.callService("climate", "set_hvac_mode", { entity_id: id, hvac_mode: "heat" });
+            } catch (e) { fhToast("Stufa NON accesa: " + ((e && e.message) || "errore"), true); }
+          } } : null,
+        });
+      } else if (r && accSt && accSt.state === "off" && acceso) {
+        // In Caldo ma mai partita: qui non si spegne niente, si toglie l'attesa.
+        this._confirm("La stufa non è accesa: sta aspettando che la sala si raffreddi. Togliere l'attesa?", fai);
+      } else if (accSt && daSec < 180) {
         const fa = daSec < 60 ? Math.max(1, Math.round(daSec)) + " secondi" : Math.round(daSec / 60) + " min";
         this._confirm(`Attenzione: ${cosa} è stata ${accSt.state === "on" ? "accesa" : "spenta"} ${fa} fa. `
           + `Accesa e spenta di fila la stufa riparte da capo (pulizia e accensione). Aspetta almeno 3 minuti. `
@@ -13098,7 +13123,7 @@ class FaberClima extends HTMLElement {
   // sicurezza, il frigo...): un riquadro scuro sempre uguale, qualunque sia
   // il tema del pannello, cosi non serve inventare un'altra combinazione di
   // colori solo per un si/no.
-  _confirm(testo, siFai) {
+  _confirm(testo, siFai, opz) {
     // Via il vecchio, se c'e: non si riusa un foglio gia appeso (era il modo
     // per ritrovarsi con la comparsa a meta).
     const vecchio = this.querySelector(".fk-scrim.fk-conf");
@@ -13107,9 +13132,10 @@ class FaberClima extends HTMLElement {
     ov.className = "fk-scrim fk-conf";
     ov.innerHTML = `<div class="fk-confirm">
       <div class="fk-confirm-txt">${fhEsc(testo)}</div>
+      ${opz && opz.altro ? `<div class="fk-confirm-row" style="margin-bottom:10px"><button type="button" class="fk-cbtn warn" data-altro>${fhEsc(opz.altro.t)}</button></div>` : ""}
       <div class="fk-confirm-row">
         <button type="button" class="fk-cbtn" data-no>Annulla</button>
-        <button type="button" class="fk-cbtn warn" data-si>Conferma</button>
+        <button type="button" class="fk-cbtn${opz && opz.altro ? "" : " warn"}" data-si>${fhEsc((opz && opz.si) || "Conferma")}</button>
       </div>
     </div>`;
     // Attaccato a "this" (fuori dalla ha-card), non a this._card: la card ha
@@ -13126,6 +13152,8 @@ class FaberClima extends HTMLElement {
     const chiudi = () => ov.remove();
     ov.querySelector("[data-no]").onclick = chiudi;
     ov.querySelector("[data-si]").onclick = () => { chiudi(); siFai(); };
+    const bAltro = ov.querySelector("[data-altro]");
+    if (bAltro) bAltro.onclick = () => { chiudi(); opz.altro.fai(); };
     ov.onclick = e => { if (e.target === ov) chiudi(); };
   }
 
@@ -13646,7 +13674,13 @@ class FaberClima extends HTMLElement {
     if (x.senzaCorrente) stato = "Senza corrente";
     else if (x.nonRisponde) stato = "Non risponde";
     else if (!x.acceso) stato = "Spenta";
-    else if (!accesa) stato = (mv ? mv + " · " : "") + (manca != null && manca <= 0 ? "temperatura raggiunta, in attesa" : "in attesa");
+    else if (!accesa) {
+      // 19/12/26: il termostato accende solo sotto voluta − tolleranza.
+      const tol = Number(r.tolleranza ?? 0.3);
+      stato = manca != null && manca < tol - 1e-6
+        ? `Non accesa: la sala è già calda. Parte da sola a ${f1(Number(voluta) - tol)}°`
+        : (mv ? mv + " · " : "") + "in attesa";
+    }
     else stato = (mv ? mv + " · " : "") + (manca != null && manca > 0 ? `scalda, mancano ${f1(manca)}°` : "scalda");
 
     // Anello: 5 spicchi della fiamma su 270 gradi.
