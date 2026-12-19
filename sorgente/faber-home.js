@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.183.0";
+const FH_VERSION = "0.184.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -3146,6 +3146,11 @@ class FaberHome extends HTMLElement {
     const h = this._hass;
     if (!h) return false;
     if (cd.fh_se && !this._seAttiva(cd)) return false;
+    // 19/12/26, Cristian: «la card deve comparire solo a stufa accesa sia nella
+    // home che nella sua stanza». Se fh_se e un binary_sensor dice gia lui se
+    // l'apparecchio va davvero (watt): non si richiede anche il telecomando,
+    // che puo risultare spento mentre la stufa brucia ancora.
+    if (String(cd.fh_se || "").startsWith("binary_sensor.")) return true;
     if (cd.climate) {
       const reg = this._regolaDi(cd.climate);
       if (reg && reg.acceso) { const a = h.states[reg.acceso]; return !!a && a.state === "on"; }
