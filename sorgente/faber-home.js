@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.185.0";
+const FH_VERSION = "0.185.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -9362,7 +9362,8 @@ const FH_TABLET = {
       if (i >= 0) voci.push({ id, i, titolo: this._cfg.pages[i].title, icona: this._cfg.pages[i].icon || "mdi:circle-outline" });
     });
     const ora = this._ftVista === "plancia" ? "plancia" : (this._ftVista === "stanze" || this._ftVista === "stanza") ? "ft-stanze" : (this._cfg.pages[this._page] || {}).id;
-    nav.innerHTML = voci.slice(0, 7).map(v => `<button type="button" class="ft-ni${v.id === ora ? " on" : ""}" data-ftnav="${fhEsc(v.id)}">
+    // 8 voci (27/12/26: con «Auto» la barra di partenza + Auto erano 8 e l'ultima spariva).
+    nav.innerHTML = voci.slice(0, 8).map(v => `<button type="button" class="ft-ni${v.id === ora ? " on" : ""}" data-ftnav="${fhEsc(v.id)}">
       ${v.id === ora ? `<span class="ft-blob"><ha-icon icon="${fhEsc(v.icona)}"></ha-icon></span>` : `<ha-icon icon="${fhEsc(v.icona)}"></ha-icon>`}
       <span class="l">${fhEsc((v.titolo || "").trim())}</span></button>`).join("");
   },
