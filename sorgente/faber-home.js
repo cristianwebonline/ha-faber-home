@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.192.0";
+const FH_VERSION = "0.193.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21361,6 +21361,15 @@ const FAUG_CSS = `
   -webkit-tap-highlight-color:transparent}
 .fcx-b.si{background:#2f7cf6;color:#fff}
 .fcx-box.peri .fcx-b.si{background:#ff8a3d;color:#1f1000}
+.fcx-b:disabled{opacity:.5}
+.fcx-imp{display:flex;gap:8px;align-items:center;justify-content:center;width:100%;box-sizing:border-box;padding:9px 12px;border-radius:14px;
+  font-size:13px;font-weight:750;line-height:1.35;background:rgba(90,169,255,.12);color:rgba(238,243,248,.9);text-align:left}
+.fcx-imp ha-icon{--mdc-icon-size:20px;color:#5aa9ff;flex:0 0 auto}
+.fcx-imp.no{background:rgba(255,255,255,.07);color:rgba(238,243,248,.7)}
+.fcx-imp.no ha-icon{color:rgba(238,243,248,.6)}
+.fcx-imp.ko{background:rgba(255,80,80,.15)}
+.fcx-imp.ko ha-icon{color:#ff6b6b}
+.fcx-reg{border:0;background:none;color:#5aa9ff;font:inherit;font-size:13px;font-weight:800;text-decoration:underline;cursor:pointer;padding:4px}
 .fmg-scrim{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.66);display:flex;align-items:center;justify-content:center;
   padding:max(12px,env(safe-area-inset-top)) 10px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;animation:fcxIn .16s ease-out}
 .fmg-box{position:relative;width:100%;max-width:1400px;height:100%;max-height:1000px}
@@ -21392,13 +21401,91 @@ function fauConferma(o, fai) {
       <div class="fcx-tit">${fhEsc(o.titolo)}</div>
       ${o.testo ? `<div class="fcx-txt">${fhEsc(o.testo)}</div>` : ""}
       ${o.avviso ? `<div class="fcx-avv"><ha-icon icon="mdi:alert-outline"></ha-icon><span>${fhEsc(o.avviso)}</span></div>` : ""}
+      ${o.impronta ? `<div class="fcx-imp"><ha-icon icon="mdi:fingerprint"></ha-icon><span>Controllo se il telefono legge l'impronta…</span></div>` : ""}
       <div class="fcx-row"><button type="button" class="fcx-b" data-no>Annulla</button>
         <button type="button" class="fcx-b si" data-si>${fhEsc(o.si || "Conferma")}</button></div></div>`;
   document.body.appendChild(ov);
   const via = () => ov.remove();
-  ov.querySelector("[data-no]").onclick = via;
-  ov.querySelector("[data-si]").onclick = () => { via(); fhVibra(12); fai(); };
+  const bNo = ov.querySelector("[data-no]"), bSi = ov.querySelector("[data-si]");
+  bNo.onclick = via;
   ov.onclick = e => { if (e.target === ov) via(); };
+  if (!o.impronta) { bSi.onclick = () => { via(); fhVibra(12); fai(); }; return; }
+  // Impronta (comandi.impronta): dopo il tasto il telefono chiede il dito; se il telefono o l'app non lo
+  // sanno fare si torna alla conferma semplice e lo si dice. È un controllo della pagina, non del server.
+  const riga = ov.querySelector(".fcx-imp");
+  const dici = (t, tipo, reg) => {
+    riga.className = "fcx-imp" + (tipo ? " " + tipo : "");
+    riga.innerHTML = `<ha-icon icon="${tipo === "no" ? "mdi:fingerprint-off" : tipo === "ko" ? "mdi:alert-circle-outline" : "mdi:fingerprint"}"></ha-icon><span>${fhEsc(t)}</span>`;
+    const r = ov.querySelector(".fcx-reg"); if (r) r.remove();
+    if (reg) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "fcx-reg"; b.textContent = "Questo telefono non è registrato? Registralo";
+      b.onclick = () => prova(true); riga.after(b);
+    }
+  };
+  let puo = null;
+  bSi.disabled = true;
+  fauImprontaPuo().then(x => {
+    puo = x;
+    bSi.disabled = false;
+    if (x) { dici("Dopo il tasto il telefono ti chiede l'impronta."); bSi.innerHTML = `${fhEsc(o.si || "Conferma")} con l'impronta`; }
+    else dici("Impronta non disponibile in questa app: basta la conferma.", "no");
+  });
+  const prova = async registra => {
+    bSi.disabled = bNo.disabled = true;
+    dici(registra ? "Registro questo telefono: appoggia il dito…" : "Appoggia il dito sul sensore…");
+    const r = await fauImpronta(o.impronta.hass, registra);
+    bSi.disabled = bNo.disabled = false;
+    if (r.ok) { via(); fhVibra(12); fai(); return; }
+    dici(r.t, "ko", r.reg);
+  };
+  bSi.onclick = () => { if (puo === false) { via(); fhVibra(12); fai(); } else if (puo) prova(false); };
+}
+const fauConfermaG = (o, fai) => fauConferma(o, fai);
+// Il telefono sa chiedere l'impronta da questa pagina? (pagina sicura https + lettore della piattaforma)
+async function fauImprontaPuo() {
+  try {
+    if (!window.isSecureContext || !window.PublicKeyCredential || !navigator.credentials) return false;
+    return !!(await Promise.race([PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(), new Promise(r => setTimeout(() => r(false), 3000))]));
+  } catch (e) { return false; }
+}
+// Telefoni registrati: nei dati dell'utente sul server di HA (frontend/user_data, chiave faber_auto_impronta),
+// non nel telefono. Per ogni telefono solo l'id pubblico della chiave e l'indirizzo (le chiavi valgono per indirizzo).
+const FAU_IMP_KEY = "faber_auto_impronta";
+function fauB64(buf) { return btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
+function fauBin(s) { s = s.replace(/-/g, "+").replace(/_/g, "/"); while (s.length % 4) s += "="; return Uint8Array.from(atob(s), c => c.charCodeAt(0)); }
+async function fauImpronta(hass, registra) {
+  const rp = location.hostname, sfida = crypto.getRandomValues(new Uint8Array(32));
+  let lista = [];
+  try { const d = await hass.callWS({ type: "frontend/get_user_data", key: FAU_IMP_KEY }); lista = (d && d.value && d.value.chiavi) || []; }
+  catch (e) { return { ok: false, t: "Non riesco a leggere i telefoni registrati da Home Assistant: riprova." }; }
+  const mie = lista.filter(k => k.rp === rp);
+  const uv = a => !!(a && new Uint8Array(a)[32] & 4); // l'impronta (o il codice del telefono) è stata controllata davvero
+  try {
+    if (registra || !mie.length) {
+      const u = hass.user || {};
+      const c = await navigator.credentials.create({ publicKey: {
+        challenge: sfida, rp: { name: "Faber Home", id: rp },
+        user: { id: new TextEncoder().encode(String(u.id || "utente")).slice(0, 64), name: u.name || "utente", displayName: u.name || "utente" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+        timeout: 60000, attestation: "none" } });
+      const ad = c.response.getAuthenticatorData ? c.response.getAuthenticatorData() : null;
+      if (ad && !uv(ad)) return { ok: false, t: "Il telefono non ha controllato l'impronta: comando non mandato." };
+      const nuova = { id: fauB64(c.rawId), rp, nome: (navigator.userAgent.match(/\(([^;)]+;[^;)]+)/) || [, "telefono"])[1].slice(0, 60), quando: new Date().toISOString() };
+      await hass.callWS({ type: "frontend/set_user_data", key: FAU_IMP_KEY, value: { chiavi: lista.concat([nuova]).slice(-12) } });
+      return { ok: true };
+    }
+    const a = await navigator.credentials.get({ publicKey: {
+      challenge: sfida, rpId: rp, userVerification: "required", timeout: 60000, hints: ["client-device"],
+      allowCredentials: mie.map(k => ({ type: "public-key", id: fauBin(k.id), transports: ["internal"] })) } });
+    if (!uv(a.response.authenticatorData)) return { ok: false, t: "Il telefono non ha controllato l'impronta: comando non mandato." };
+    return { ok: true };
+  } catch (e) {
+    const n = (e && e.name) || "";
+    if (n === "NotAllowedError") return { ok: false, t: "Impronta annullata o non riconosciuta: comando non mandato.", reg: !registra };
+    if (n === "InvalidStateError") return { ok: false, t: "Questo telefono è già registrato: riprova col tasto." };
+    return { ok: false, t: "Impronta non riuscita (" + (n || "errore") + "): comando non mandato.", reg: !registra };
+  }
 }
 // Errore di Home Assistant / dell'integrazione detto in italiano.
 function fauErrore(e) {
@@ -22111,6 +22198,8 @@ class FaberAuto extends HTMLElement {
     if (!this._cmdCfg()) return;
     const { ids, st } = this._cmdE();
     const c = this._cmdCfg();
+    // Impronta solo sul telefono: il tablet a muro non ha il sensore (lì resta la conferma).
+    const fauConferma = (o, fai) => fauConfermaG(Object.assign({}, o, c.impronta && !fauTablet() ? { impronta: { hass: this._hass } } : {}), fai);
     this.querySelectorAll("[data-cmd]").forEach(b => b.addEventListener("click", () => {
       if (b.disabled) return;
       const a = b.dataset.cmd, h = () => this._hass;
