@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.186.0";
+const FH_VERSION = "0.187.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -1383,9 +1383,26 @@ class FaberHome extends HTMLElement {
     main.__swipe = true;
     const scorrevoli = ".fh-chips,.fh-attriga,.fh-azriga,.fh-navbar,.fw-rvista,.frb-chips,.fh-stanzegrid,.fk-scrim,.fk-rscroll,.fk-rscroll2,.mc-cl-scroll,[data-noswipe]";
     let x0 = 0, y0 = 0, t0 = 0, deciso = 0;  // 0 = non si sa, 1 = di lato, -1 = in giu
+    // 27/12/26: la mappa dell'auto (ha-map/Leaflet) sta dentro shadow root: e.target arriva
+    // «ritagliato» sulla card esterna e closest() non la vedeva -> trascinare la mappa cambiava pagina.
+    // Si guarda tutto il percorso del tocco (composedPath attraversa gli shadow DOM).
+    const TAG_NO = /^(HA-MAP|HUI-MAP-CARD|HA-SLIDER|HA-CONTROL-SLIDER|HA-CONTROL-CIRCULAR-SLIDER|HA-SELECTOR-NUMBER|ROUND-SLIDER|APEXCHARTS-CARD|FABER-MAPPA)$/;
+    const nonSwipe = e => {
+      const via = e.composedPath ? e.composedPath() : [e.target];
+      for (const n of via) {
+        if (!n || n.nodeType !== 1) continue;
+        if (TAG_NO.test(n.tagName)) return true;
+        if (n.tagName === "INPUT" && n.type === "range") return true;
+        const cl = n.classList;
+        if (cl && (cl.contains("leaflet-container") || cl.contains("maplibregl-map") || cl.contains("maplibregl-canvas"))) return true;
+        if (n.matches && n.matches(scorrevoli)) return true;
+        if (n === main) break;
+      }
+      return false;
+    };
     main.addEventListener("touchstart", e => {
       if (e.touches.length !== 1) { deciso = -1; return; }
-      const dentro = e.target && e.target.closest && e.target.closest(scorrevoli);
+      const dentro = nonSwipe(e);
       deciso = dentro ? -1 : 0;
       x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
     }, { passive: true });
@@ -21693,6 +21710,223 @@ class FaberAuto extends HTMLElement {
 customElements.define("faber-auto", FaberAuto);
 
 // ===========================================================================
+// FABER MAPPA — dov'è l'auto, con Mappa / Satellite / 3D (27/12/26)
+// La mappa di HA (MapLibre dal 2026.11) non ha satellite né 3D e ha la
+// rotazione spenta. Qui MapLibre si carica da CDN SOLO quando la card c'è,
+// tessere gratuite senza chiave: OpenFreeMap (mappa ed edifici 3D) ed Esri
+// World Imagery (satellite, attribuzione sempre visibile). Se la libreria o la
+// rete non ci sono, o il telefono non ha WebGL, al suo posto la card «map» di HA.
+// MapLibre disegna solo quando si muove qualcosa: niente animazioni continue.
+// Config: entity (device_tracker), name, zoom (16), modo (mappa|satellite|3d),
+// immagine (segnaposto; di serie l'entity_picture), ripiego (config della card
+// map di HA), theme_mode (lo mette Faber Home con fh_tema).
+// ===========================================================================
+const FMP_LIB = "https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-gl";
+const FMP_STILE = { chiaro: "https://tiles.openfreemap.org/styles/liberty", scuro: "https://tiles.openfreemap.org/styles/dark" };
+const FMP_SAT = {
+  version: 8,
+  sources: { sat: { type: "raster", tileSize: 256, maxzoom: 19,
+    tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+    attribution: "Immagini © Esri, Maxar, Earthstar Geographics" } },
+  layers: [{ id: "sat", type: "raster", source: "sat" }]
+};
+let fmpLibPromessa = null;
+function fmpCaricaLib() {
+  if (window.maplibregl) return Promise.resolve(window.maplibregl);
+  if (fmpLibPromessa) return fmpLibPromessa;
+  fmpLibPromessa = new Promise((ok, ko) => {
+    const s = document.createElement("script");
+    s.src = FMP_LIB + ".js"; s.async = true;
+    const t = setTimeout(() => { ko(new Error("tempo scaduto")); }, 15000);
+    s.onload = () => { clearTimeout(t); window.maplibregl ? ok(window.maplibregl) : ko(new Error("libreria vuota")); };
+    s.onerror = () => { clearTimeout(t); ko(new Error("non scaricata")); };
+    document.head.appendChild(s);
+  }).catch(e => { fmpLibPromessa = null; throw e; });
+  return fmpLibPromessa;
+}
+function fmpWebGL() {
+  try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); } catch (e) { return false; }
+}
+const FMP_CSS = `
+faber-mappa{display:block}
+.fmp{position:relative;border-radius:var(--ha-card-border-radius,16px);overflow:hidden;background:var(--ha-card-background,var(--card-background-color,#fff))}
+.fmp-testa{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px 10px}
+.fmp-nome{font-size:20px;font-weight:600;color:var(--primary-text-color)}
+.fmp-modi{display:flex;background:rgba(120,120,128,.16);border-radius:10px;padding:2px;flex:0 0 auto}
+.fmp-modi button{all:unset;cursor:pointer;font-size:13px;font-weight:600;padding:6px 11px;border-radius:8px;color:var(--primary-text-color);-webkit-tap-highlight-color:transparent}
+.fmp-modi button.on{background:var(--card-background-color,#fff);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+.fmp-box{position:relative;width:100%;aspect-ratio:16/9;min-height:220px;max-height:70vh}
+.fmp-box .fmp-map{position:absolute;inset:0;width:100%;height:100%}
+.fmp-centra{position:absolute;right:10px;bottom:28px;z-index:2;all:unset;cursor:pointer;width:38px;height:38px;border-radius:50%;background:#fff;color:#222;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 5px rgba(0,0,0,.3)}
+.fmp-box .fmp-centra{position:absolute;right:10px;bottom:30px;z-index:2}
+.fmp-pin{width:52px;height:52px;cursor:pointer;filter:drop-shadow(0 2px 3px rgba(0,0,0,.45))}
+.fmp-pin img{width:100%;height:100%;object-fit:contain;display:block}
+.fmp-pin.disegno{width:34px;height:34px;border-radius:50%;background:#ff9500;border:3px solid #fff;display:flex;align-items:center;justify-content:center;color:#fff}
+.fmp-msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:14px;color:var(--secondary-text-color);text-align:center;padding:16px}
+.fmp-scuro .fmp-modi button.on{background:#3a3a3c}
+.fmp-scuro .fmp-centra{background:#2c2c2e;color:#fff}
+.fmp .maplibregl-ctrl-attrib{font-size:10px}
+`;
+class FaberMappa extends HTMLElement {
+  static getStubConfig() { return { type: "custom:faber-mappa", name: "Dov'è l'auto", entity: "" }; }
+  setConfig(c) {
+    const vecchio = this._cfg;
+    this._cfg = Object.assign({ name: "", entity: "", zoom: 16, modo: "mappa", immagine: "", ripiego: null, theme_mode: "light" }, c || {});
+    // Faber Home cambia solo il tema (giorno/notte): si cambia lo stile, non si rifà la card.
+    if (vecchio && this._map && JSON.stringify(Object.assign({}, vecchio, { theme_mode: 0 })) === JSON.stringify(Object.assign({}, this._cfg, { theme_mode: 0 }))) {
+      if (vecchio.theme_mode !== this._cfg.theme_mode) { this._segnaTema(); if (this._modo !== "satellite") this._metti(this._modo, true); }
+      return;
+    }
+    if (!this._modo) this._modo = ["mappa", "satellite", "3d"].includes(this._cfg.modo) ? this._cfg.modo : "mappa";
+    this._smonta();
+    this._fatto = false;
+    if (this.isConnected) this._costruisci();
+  }
+  getCardSize() { return 6; }
+  set hass(h) {
+    this._hass = h;
+    if (this._rip) this._rip.hass = h;
+    if (!this._fatto && this.isConnected) this._costruisci();
+    this._aggPin();
+  }
+  connectedCallback() {
+    clearTimeout(this._via);
+    if (!this._fatto) this._costruisci();
+    else if (this._map) requestAnimationFrame(() => this._map && this._map.resize());
+  }
+  disconnectedCallback() {
+    // pagina cambiata: dopo un po' si libera la mappa (memoria e WebGL del telefono/tablet)
+    clearTimeout(this._via);
+    this._via = setTimeout(() => { if (!this.isConnected) { this._smonta(); this._fatto = false; } }, 20000);
+  }
+  _scuro() { return this._cfg.theme_mode === "dark"; }
+  _segnaTema() { const r = this.querySelector(".fmp"); if (r) r.classList.toggle("fmp-scuro", this._scuro()); }
+  _pos() {
+    const s = this._hass && this._hass.states[this._cfg.entity];
+    const a = s && s.attributes;
+    if (!a || !isFinite(a.latitude) || !isFinite(a.longitude)) return null;
+    return [a.longitude, a.latitude];
+  }
+  _smonta() {
+    if (this._ro) { this._ro.disconnect(); this._ro = null; }
+    if (this._map) { try { this._map.remove(); } catch (e) { } this._map = null; }
+    this._pin = null; this._rip = null;
+  }
+  _costruisci() {
+    if (!this._cfg || !this._hass) return;
+    this._fatto = true;
+    const nome = this._cfg.name || "Dov'è l'auto";
+    const b = (m, t) => `<button data-fmp="${m}" class="${this._modo === m ? "on" : ""}">${t}</button>`;
+    this.innerHTML = `<style>${FMP_CSS}</style><link rel="stylesheet" href="${FMP_LIB}.css">
+      <ha-card class="fmp${this._scuro() ? " fmp-scuro" : ""}">
+        <div class="fmp-testa"><div class="fmp-nome">${fhEsc(nome)}</div>
+          <div class="fmp-modi" data-noswipe>${b("mappa", "Mappa")}${b("satellite", "Satellite")}${b("3d", "3D")}</div></div>
+        <div class="fmp-box" data-noswipe><div class="fmp-map"></div><div class="fmp-msg">Carico la mappa…</div></div>
+      </ha-card>`;
+    this.querySelectorAll("[data-fmp]").forEach(x => x.addEventListener("click", () => this._metti(x.dataset.fmp)));
+    if (!fmpWebGL()) { this._ripiego("niente WebGL"); return; }
+    fmpCaricaLib().then(lib => this._apri(lib)).catch(e => this._ripiego(e && e.message));
+  }
+  _apri(lib) {
+    if (!this.isConnected || this._map) return;
+    const box = this.querySelector(".fmp-map");
+    if (!box) return;
+    const p = this._pos();
+    try {
+      this._map = new lib.Map({
+        container: box, style: this._stile(this._modo), center: p || [12.5, 41.9], zoom: p ? this._cfg.zoom : 5,
+        pitch: this._modo === "3d" ? 60 : 0, bearing: this._modo === "3d" ? -20 : 0, maxPitch: 70,
+        attributionControl: { compact: true }, fadeDuration: 0, localIdeographFontFamily: "sans-serif"
+      });
+    } catch (e) { this._map = null; this._ripiego(e && e.message); return; }
+    this._lib = lib;
+    this._map.addControl(new lib.NavigationControl({ showCompass: true, visualizePitch: true }), "top-left");
+    this._gesti();
+    let pronto = false;
+    const guardia = setTimeout(() => { if (!pronto) this._ripiego("stile non arrivato"); }, 20000);
+    this._map.on("load", () => { pronto = true; clearTimeout(guardia); const m = this.querySelector(".fmp-msg"); if (m) m.remove(); });
+    this._map.on("style.load", () => this._edifici());
+    this._map.on("error", e => { if (!pronto && e && e.error && /style|Failed to fetch/i.test(String(e.error.message || ""))) { clearTimeout(guardia); this._ripiego("stile non scaricato"); } });
+    this._ro = new ResizeObserver(() => this._map && this._map.resize());
+    this._ro.observe(box);
+    const c = document.createElement("button");
+    c.className = "fmp-centra"; c.title = "Torna all'auto";
+    c.innerHTML = `<ha-icon icon="mdi:crosshairs-gps"></ha-icon>`;
+    c.addEventListener("click", () => { const q = this._pos(); if (q && this._map) this._map.jumpTo({ center: q, zoom: this._cfg.zoom }); });
+    this.querySelector(".fmp-box").appendChild(c);
+    this._aggPin();
+  }
+  _stile(m) { return m === "satellite" ? FMP_SAT : (this._scuro() ? FMP_STILE.scuro : FMP_STILE.chiaro); }
+  // Edifici in rilievo: uno strato nostro, uguale di giorno e di notte (lo stile scuro non lo ha).
+  _edifici() {
+    const map = this._map;
+    if (!map || this._modo === "satellite") return;
+    try {
+      if (map.getLayer("building-3d")) map.removeLayer("building-3d");
+      if (!map.getSource("openmaptiles")) return;
+      if (!map.getLayer("fmp-3d")) map.addLayer({
+        id: "fmp-3d", type: "fill-extrusion", source: "openmaptiles", "source-layer": "building", minzoom: 14,
+        filter: ["!", ["has", "hide_3d"]],
+        paint: { "fill-extrusion-color": this._scuro() ? "#4a4f57" : "hsl(35,8%,85%)",
+          "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6],
+          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0], "fill-extrusion-opacity": 0.85 }
+      });
+      map.setLayoutProperty("fmp-3d", "visibility", this._modo === "3d" ? "visible" : "none");
+    } catch (e) { /* lo stile è cambiato a metà: ci pensa il prossimo style.load */ }
+  }
+  _gesti() {
+    const map = this._map; if (!map) return;
+    if (this._modo === "3d") { map.dragRotate.enable(); map.touchZoomRotate.enableRotation(); map.touchPitch.enable(); }
+    else { map.dragRotate.disable(); map.touchZoomRotate.disableRotation(); map.touchPitch.disable(); }
+  }
+  _metti(m, forza) {
+    if (!forza && m === this._modo) return;
+    const prima = this._modo;
+    this._modo = m;
+    this.querySelectorAll("[data-fmp]").forEach(x => x.classList.toggle("on", x.dataset.fmp === m));
+    const map = this._map; if (!map) return;
+    this._gesti();
+    const cambiaStile = forza || (prima === "satellite") !== (m === "satellite");
+    if (cambiaStile) map.setStyle(this._stile(m)); else this._edifici();
+    if (m === "3d") map.easeTo({ pitch: 60, bearing: -20, duration: 600 });
+    else if (map.getPitch() || map.getBearing()) map.easeTo({ pitch: 0, bearing: 0, duration: 400 });
+  }
+  _aggPin() {
+    const map = this._map, lib = this._lib, p = this._pos();
+    if (!map || !lib || !p) return;
+    const s = this._hass.states[this._cfg.entity];
+    const img = this._cfg.immagine || (s.attributes || {}).entity_picture || "";
+    if (!this._pin) {
+      const el = document.createElement("div");
+      el.className = "fmp-pin";
+      const disegno = () => { el.className = "fmp-pin disegno"; el.innerHTML = `<ha-icon icon="mdi:car"></ha-icon>`; };
+      if (img) { const im = document.createElement("img"); im.src = img; im.alt = ""; im.onerror = disegno; el.appendChild(im); } else disegno();
+      el.addEventListener("click", ev => { ev.stopPropagation(); this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId: this._cfg.entity } })); });
+      this._pin = new lib.Marker({ element: el, anchor: "center" }).setLngLat(p).addTo(map);
+      this._pinPos = p.join();
+      return;
+    }
+    if (this._pinPos !== p.join()) { this._pinPos = p.join(); this._pin.setLngLat(p); }
+  }
+  async _ripiego(perche) {
+    if (this._rip || !this._hass) return;
+    console.info("[faber-mappa] ricado sulla mappa di HA:", perche);
+    this._smonta();
+    const cfg = this._cfg.ripiego || { type: "map", title: this._cfg.name || "Dov'è l'auto",
+      entities: [{ entity: this._cfg.entity }], default_zoom: this._cfg.zoom, hours_to_show: 0, aspect_ratio: "16:9",
+      theme_mode: this._cfg.theme_mode };
+    let el = null;
+    try { const h = window.loadCardHelpers ? await window.loadCardHelpers() : null; if (h) el = h.createCardElement(cfg); } catch (e) { el = null; }
+    if (!el) { const m = this.querySelector(".fmp-msg"); if (m) m.textContent = "Mappa non disponibile adesso."; return; }
+    el.hass = this._hass;
+    this._rip = el;
+    this.innerHTML = "";
+    this.appendChild(el);
+  }
+}
+customElements.define("faber-mappa", FaberMappa);
+
+// ===========================================================================
 // FABER PLAYER — casse Alexa, Fire TV, cassa del bagno
 // Una card per tutte: se ne passi piu d'una (entities) si sceglie la cassa
 // dalle chip in alto. I tasti sono quelli che l'apparecchio dichiara.
@@ -22977,6 +23211,7 @@ customElements.define("faber-spesa", FaberSpesa);
 window.customCards = window.customCards || [];
 const existingCards = window.customCards.map(x => x.type);
 if (!existingCards.includes("faber-auto")) window.customCards.push({ type: "faber-auto", name: "Faber Auto", description: "L'auto di casa (BYD): batteria, benzina, autonomia, ricarica, porte, gomme. Solo da guardare.", preview: false });
+if (!existingCards.includes("faber-mappa")) window.customCards.push({ type: "faber-mappa", name: "Faber Mappa", description: "Dov'è l'auto: mappa, satellite e 3D (MapLibre, tessere gratuite). Se non si carica, la mappa di HA.", preview: false });
 if (!existingCards.includes("faber-cancello")) {
   window.customCards.push({
     type: "faber-cancello",
