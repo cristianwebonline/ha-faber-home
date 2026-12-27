@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.189.0";
+const FH_VERSION = "0.190.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -8552,6 +8552,19 @@ const FT_CSS = `
   .ft-barra{height:8px;border-radius:9px;background:var(--ft-soft);margin-top:8px;overflow:hidden}
   .ft-barra i{display:block;height:100%;background:var(--ft-ok);border-radius:9px;transition:width .6s}
   .ft-cons .sub{font-size:12px;color:var(--ft-mut);margin-top:6px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  /* riquadro dell'auto (27/12/26): tocco = pagina Auto */
+  .ft-auto{display:flex;align-items:center;gap:12px;padding:12px 16px;text-align:left;width:100%;min-width:0}
+  .ft-auto .fo{width:64px;height:40px;flex:0 0 auto;display:grid;place-items:center}
+  .ft-auto .fo img{max-width:100%;max-height:100%;object-fit:contain}
+  .ft-auto .fo ha-icon{--mdc-icon-size:32px;color:#9fb2c8}
+  .ft-auto .tx{flex:1;min-width:0}
+  .ft-auto .l{font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--ft-mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ft-auto .k{font-size:19px;font-weight:800;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ft-auto .k i{font-style:normal;color:var(--ft-mut);font-weight:600}
+  .ft-auto .sub{font-size:12px;color:var(--ft-mut);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ft-auto .bt{display:inline-flex;align-items:center;gap:2px;vertical-align:-3px;color:var(--ft-ok)}
+  .ft-auto .bt ha-icon{--mdc-icon-size:20px}
+  .ft-auto.grigio .bt{color:var(--ft-mut)}.ft-giorno .ft-auto .bt{color:#0f7a3d}.ft-giorno .ft-auto.grigio .bt{color:#4b5563}
   .ft-dx{display:flex;flex-direction:column;gap:14px;min-height:0;min-width:0}
   .ft-chips{display:flex;gap:10px;justify-content:flex-end;min-height:38px;overflow:hidden}
   .ft-chips{min-width:0}
@@ -8738,7 +8751,8 @@ const FT_CSS = `
     .ft-nav{height:68px;bottom:12px;min-width:0;width:min(800px,calc(100% - 32px))}.ft-ni{width:auto;flex:1;min-width:0}
     .ft-app .fh-main.ft-pagina{padding:14px 16px 104px}
   }
-  @media (max-height:640px){.ft-ora{font-size:64px}.ft-bt{height:68px}.ft-bt ha-icon{--mdc-icon-size:24px}.ft-sx,.ft-dx{gap:10px}}
+  @media (max-height:640px){.ft-ora{font-size:64px}.ft-bt{height:68px}.ft-bt ha-icon{--mdc-icon-size:24px}.ft-sx,.ft-dx{gap:10px}
+    .ft-auto{padding:7px 14px;gap:10px}.ft-auto .k{font-size:17px}.ft-auto .fo{height:34px}}
 `;
 
 const FH_TABLET = {
@@ -9085,6 +9099,51 @@ const FH_TABLET = {
       </div>`;
   },
 
+  // L'auto (card faber-auto della config): batteria, autonomia, benzina, dove sta.
+  // I conti li fa la card stessa (dati()), qui solo il riquadro piccolo. 27/12/26.
+  _ftAutoCfg() {
+    let trovata = null;
+    const gira = cd => {
+      if (!cd || typeof cd !== "object" || (trovata && trovata.compatta)) return;
+      if (cd.type === "custom:faber-auto" && cd.entity && (!trovata || cd.compatta)) trovata = cd;
+      ["cards", "rows", "cols"].forEach(k => { if (Array.isArray(cd[k])) cd[k].forEach(gira); });
+    };
+    (this._cfg.pages || []).forEach(p => (p.rows || []).forEach(gira));
+    return trovata;
+  },
+  _ftAutoHTML() {
+    const cd = this._ftAutoCfg();
+    if (!cd || !customElements.get("faber-auto") || !this._hass) return "";
+    const firma = JSON.stringify(cd);
+    if (!this._ftAuto || this._ftAuto.firma !== firma) {
+      const el = document.createElement("faber-auto");
+      el.setConfig(Object.assign({}, cd, { compatta: true }));
+      this._ftAuto = { el, firma };
+    }
+    const el = this._ftAuto.el;
+    el._hass = this._hass;
+    let d = null;
+    try { d = el.dati(); } catch (e) { d = null; }
+    if (!d) return "";
+    const pg = cd.pagina || "auto";
+    const foto = (cd.immagine_lato || "").trim();
+    const km = d.aut != null ? Math.round(d.aut).toLocaleString("it-IT") + " km" : null;
+    const sub = [];
+    if (d.niente) sub.push("i dati non arrivano");
+    else {
+      if (d.carica) sub.push("in carica");
+      sub.push("benzina " + (d.benz == null ? "non arriva" : Math.round(d.benz) + "%"));
+      if (d.pos) sub.push(d.pos.toLowerCase() === "a casa" ? "a casa" : d.pos);
+      if (d.aperta) sub.push("aperta");
+    }
+    return `<button type="button" class="ft-box ft-auto${d.niente ? " grigio" : ""}" data-ftauto="${fhEsc(pg)}">
+        <span class="fo">${foto && !this._ftAutoKo ? `<img src="${fhEsc(foto)}" alt="" onerror="this.closest('faber-home')._ftAutoKo=1;this.replaceWith(Object.assign(document.createElement('ha-icon'),{icon:'mdi:car-side'}))">` : `<ha-icon icon="mdi:car-side"></ha-icon>`}</span>
+        <span class="tx"><span class="l" style="display:block">${fhEsc((cd.name || "Auto").toUpperCase())}</span>
+          <span class="k" style="display:block">${d.bat == null ? "" : `<span class="bt"><ha-icon icon="${d.carica ? "mdi:battery-charging" : "mdi:battery"}"></ha-icon>${Math.round(d.bat)}%</span><i> · </i>`}${km || "autonomia: non arriva"}</span>
+          <span class="sub" style="display:block">${fhEsc(sub.join(" · "))}</span></span>
+      </button>`;
+  },
+
   _ftRenderPlancia() {
     const v = this.querySelector('[data-ftv="plancia"]');
     if (!v) return;
@@ -9098,6 +9157,7 @@ const FH_TABLET = {
         ${this._ftMeteoHTML()}
         ${this._ftPersoneHTML()}
         ${this._ftConsumoHTML()}
+        ${this._ftAutoHTML()}
       </div>
       <div class="ft-dx">
         <div class="ft-chips"><div class="fh-chips" data-chips>${this._chipsHTML()}</div></div>
@@ -9455,6 +9515,7 @@ const FH_TABLET = {
       return;
     }
     if (el("[data-ftplancia]")) { this._ftPlancia(); this._ftVibra(8); return; }
+    if ((b = el("[data-ftauto]"))) { const i = (this._cfg.pages || []).findIndex(p => p.id === b.dataset.ftauto); if (i >= 0) { this._ftApriPagina(i); this._ftVibra(8); } return; }
     if (el("[data-ftluciof]")) { this._ftSpegniLuci(); return; }
     if ((b = el("[data-fttab]"))) { this._ftApriStanza(b.dataset.fttab); this._ftVibra(8); return; }
     if ((b = el("[data-ftst]"))) { if (!this._ftMod) { this._ftApriStanza(b.dataset.ftst); this._ftVibra(8); } return; }
