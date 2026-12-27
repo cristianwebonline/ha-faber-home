@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.187.0";
+const FH_VERSION = "0.188.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21268,6 +21268,9 @@ const FAU_CHIAVI = {
   gs_ps: ["binary_sensor", "left_rear_tire_status", "_stato_pneumatico_posteriore_sinistro"],
   gs_pd: ["binary_sensor", "right_rear_tire_status", "_stato_pneumatico_posteriore_destro"],
   perdita: ["binary_sensor", "rapid_tire_leak", "_perdita_rapida_pneumatico"],
+  // Temperature: compaiono solo quando arriva un numero vero (spesso il cloud le manda vuote).
+  t_abitacolo: ["sensor", "temp_in_car", "_temperatura_abitacolo"],
+  t_esterna: ["sensor", "temp_out_car", "_temperatura_esterna"],
 };
 
 // L'auto di fianco, disegnata da noi (crossover compatta, muso a destra).
@@ -21346,6 +21349,11 @@ const FAU_CSS = `
   .fau-testa{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
   .fau-nome{font-size:22px;font-weight:900;letter-spacing:-.02em;line-height:1.1}
   .fau-agg{font-size:11.5px;font-weight:650;color:var(--fau-mut);margin-top:3px;line-height:1.3}
+  .fau-temp{display:inline-flex;align-items:center;gap:5px;margin-top:7px;padding:5px 10px 5px 7px;border-radius:999px;
+    background:var(--fau-box);font-size:12px;font-weight:750;line-height:1.2;max-width:100%;box-sizing:border-box}
+  .fau-temp ha-icon{--mdc-icon-size:16px;flex:0 0 auto;color:var(--fau-c)}
+  .fau-temp b{font-weight:900}
+  .fau-temp i{font-style:normal;color:var(--fau-mut);margin:0 2px}
   .fau-pill{flex:0 0 auto;padding:6px 11px;border-radius:999px;font-size:11px;font-weight:900;letter-spacing:.03em;white-space:nowrap;
     color:var(--fau-c);background:color-mix(in srgb,var(--fau-c) 16%,transparent);display:inline-flex;align-items:center;gap:4px}
   .fau-pill ha-icon{--mdc-icon-size:15px}
@@ -21538,6 +21546,8 @@ class FaberAuto extends HTMLElement {
     d.gomme = ["as", "ad", "ps", "pd"].map(k => ({ k, v: this._n("g_" + k),
       male: this._on("gs_" + k) === true, giudizio: this._c("gs_" + k) && this._on("gs_" + k) != null }));
     d.perdita = this._on("perdita") === true;
+    // null = non arriva un numero: il riquadro non compare proprio.
+    d.tIn = this._n("t_abitacolo"); d.tOut = this._n("t_esterna");
     d.giudizioGomme = d.gomme.some(g => g.giudizio) || this._on("perdita") != null;
     // Nessun dato principale: Home Assistant non raggiunge l'auto.
     d.niente = d.bat == null && d.aut == null && d.benz == null;
@@ -21556,6 +21566,17 @@ class FaberAuto extends HTMLElement {
   }
 
   _non() { return `<span class="fau-non">non arriva</span>`; }
+  // «Abitacolo 18,5 °C · Fuori 9 °C»: solo le temperature che hanno un numero.
+  _tempHTML(d) {
+    const t = (k, v, nome) => {
+      const s = this._s(k), u = (s && s.attributes.unit_of_measurement) || "°C";
+      return `<span>${nome} <b>${v.toLocaleString("it-IT", { maximumFractionDigits: 1 })} ${fhEsc(u)}</b></span>`;
+    };
+    const p = [];
+    if (d.tIn != null) p.push(t("t_abitacolo", d.tIn, "Abitacolo"));
+    if (d.tOut != null) p.push(t("t_esterna", d.tOut, "Fuori"));
+    return p.length ? `<div class="fau-temp"><ha-icon icon="mdi:thermometer"></ha-icon>${p.join("<i>·</i>")}</div>` : "";
+  }
   _img(k) { const v = (this._cfg[k] || "").trim(); return v && !this._fotoKo[v] ? v : ""; }
 
   // ------------------------------------------------- tessera per la Casa
@@ -21699,7 +21720,7 @@ class FaberAuto extends HTMLElement {
     this.innerHTML = `<style>${FAU_CSS}</style>
       <div class="fau" data-tono="${d.tono}">
         <div class="fau-testa"><div><div class="fau-nome">${fhEsc(this._nome())}</div>
-          <div class="fau-agg">${agg.join(" · ")}</div></div>${pill}</div>
+          <div class="fau-agg">${agg.join(" · ")}</div>${this._tempHTML(d)}</div>${pill}</div>
         <div class="fau-alto"><div class="fau-scena">${scena}</div>${energia}</div>
         <div class="fau-basso"><div class="fau-sez"><h4>Stato</h4>${griglia}</div>${gommeFoto || gomme}</div>
         <div class="fau-nota">Solo da guardare: i comandi dell'auto restano nell'app BYD.${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}</div>
@@ -21710,14 +21731,16 @@ class FaberAuto extends HTMLElement {
 customElements.define("faber-auto", FaberAuto);
 
 // ===========================================================================
-// FABER MAPPA — dov'è l'auto, con Mappa / Satellite / 3D (27/12/26)
+// FABER MAPPA — dov'è l'auto, con Mappa / Satellite (27/12/26; 3D tolto il 27/12 sera:
+// gli edifici di OpenStreetMap non hanno altezze né colori veri, «non è veritiero»)
 // La mappa di HA (MapLibre dal 2026.11) non ha satellite né 3D e ha la
 // rotazione spenta. Qui MapLibre si carica da CDN SOLO quando la card c'è,
-// tessere gratuite senza chiave: OpenFreeMap (mappa ed edifici 3D) ed Esri
+// tessere gratuite senza chiave: OpenFreeMap (mappa) ed Esri
 // World Imagery (satellite, attribuzione sempre visibile). Se la libreria o la
 // rete non ci sono, o il telefono non ha WebGL, al suo posto la card «map» di HA.
 // MapLibre disegna solo quando si muove qualcosa: niente animazioni continue.
-// Config: entity (device_tracker), name, zoom (16), modo (mappa|satellite|3d),
+// Config: entity (device_tracker), name, zoom (16), modo (mappa|satellite),
+// sat_max (zoom massimo del satellite, 18.5: oltre, Esri ingrandisce o non ha immagini),
 // immagine (segnaposto; di serie l'entity_picture), ripiego (config della card
 // map di HA), theme_mode (lo mette Faber Home con fh_tema).
 // ===========================================================================
@@ -21725,6 +21748,7 @@ const FMP_LIB = "https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.2/dist/maplibre-g
 const FMP_STILE = { chiaro: "https://tiles.openfreemap.org/styles/liberty", scuro: "https://tiles.openfreemap.org/styles/dark" };
 const FMP_SAT = {
   version: 8,
+  // Zona dell'auto (27/12/26): z18 immagini vere, z19 vere ma morbide, da z20 «Map data not yet available».
   sources: { sat: { type: "raster", tileSize: 256, maxzoom: 19,
     tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
     attribution: "Immagini © Esri, Maxar, Earthstar Geographics" } },
@@ -21771,13 +21795,13 @@ class FaberMappa extends HTMLElement {
   static getStubConfig() { return { type: "custom:faber-mappa", name: "Dov'è l'auto", entity: "" }; }
   setConfig(c) {
     const vecchio = this._cfg;
-    this._cfg = Object.assign({ name: "", entity: "", zoom: 16, modo: "mappa", immagine: "", ripiego: null, theme_mode: "light" }, c || {});
+    this._cfg = Object.assign({ name: "", entity: "", zoom: 16, modo: "mappa", sat_max: 18.5, immagine: "", ripiego: null, theme_mode: "light" }, c || {});
     // Faber Home cambia solo il tema (giorno/notte): si cambia lo stile, non si rifà la card.
     if (vecchio && this._map && JSON.stringify(Object.assign({}, vecchio, { theme_mode: 0 })) === JSON.stringify(Object.assign({}, this._cfg, { theme_mode: 0 }))) {
       if (vecchio.theme_mode !== this._cfg.theme_mode) { this._segnaTema(); if (this._modo !== "satellite") this._metti(this._modo, true); }
       return;
     }
-    if (!this._modo) this._modo = ["mappa", "satellite", "3d"].includes(this._cfg.modo) ? this._cfg.modo : "mappa";
+    if (!this._modo) this._modo = this._cfg.modo === "satellite" ? "satellite" : "mappa";
     this._smonta();
     this._fatto = false;
     if (this.isConnected) this._costruisci();
@@ -21820,7 +21844,7 @@ class FaberMappa extends HTMLElement {
     this.innerHTML = `<style>${FMP_CSS}</style><link rel="stylesheet" href="${FMP_LIB}.css">
       <ha-card class="fmp${this._scuro() ? " fmp-scuro" : ""}">
         <div class="fmp-testa"><div class="fmp-nome">${fhEsc(nome)}</div>
-          <div class="fmp-modi" data-noswipe>${b("mappa", "Mappa")}${b("satellite", "Satellite")}${b("3d", "3D")}</div></div>
+          <div class="fmp-modi" data-noswipe>${b("mappa", "Mappa")}${b("satellite", "Satellite")}</div></div>
         <div class="fmp-box" data-noswipe><div class="fmp-map"></div><div class="fmp-msg">Carico la mappa…</div></div>
       </ha-card>`;
     this.querySelectorAll("[data-fmp]").forEach(x => x.addEventListener("click", () => this._metti(x.dataset.fmp)));
@@ -21835,12 +21859,12 @@ class FaberMappa extends HTMLElement {
     try {
       this._map = new lib.Map({
         container: box, style: this._stile(this._modo), center: p || [12.5, 41.9], zoom: p ? this._cfg.zoom : 5,
-        pitch: this._modo === "3d" ? 60 : 0, bearing: this._modo === "3d" ? -20 : 0, maxPitch: 70,
+        pitch: 0, bearing: 0, maxPitch: 0, maxZoom: this._maxZoom(this._modo),
         attributionControl: { compact: true }, fadeDuration: 0, localIdeographFontFamily: "sans-serif"
       });
     } catch (e) { this._map = null; this._ripiego(e && e.message); return; }
     this._lib = lib;
-    this._map.addControl(new lib.NavigationControl({ showCompass: true, visualizePitch: true }), "top-left");
+    this._map.addControl(new lib.NavigationControl({ showCompass: false }), "top-left");
     this._gesti();
     let pronto = false;
     const guardia = setTimeout(() => { if (!pronto) this._ripiego("stile non arrivato"); }, 20000);
@@ -21852,32 +21876,22 @@ class FaberMappa extends HTMLElement {
     const c = document.createElement("button");
     c.className = "fmp-centra"; c.title = "Torna all'auto";
     c.innerHTML = `<ha-icon icon="mdi:crosshairs-gps"></ha-icon>`;
-    c.addEventListener("click", () => { const q = this._pos(); if (q && this._map) this._map.jumpTo({ center: q, zoom: this._cfg.zoom }); });
+    c.addEventListener("click", () => { const q = this._pos(); if (q && this._map) this._map.jumpTo({ center: q, zoom: Math.min(this._cfg.zoom, this._maxZoom(this._modo)) }); });
     this.querySelector(".fmp-box").appendChild(c);
     this._aggPin();
   }
   _stile(m) { return m === "satellite" ? FMP_SAT : (this._scuro() ? FMP_STILE.scuro : FMP_STILE.chiaro); }
-  // Edifici in rilievo: uno strato nostro, uguale di giorno e di notte (lo stile scuro non lo ha).
+  // Satellite: mai oltre le immagini vere (se no si vede sfocato). Mappa: zoom libero.
+  _maxZoom(m) { const x = parseFloat(this._cfg.sat_max); return m === "satellite" ? (isFinite(x) ? x : 18.5) : 22; }
+  // Lo stile liberty ha i suoi edifici a scatoloni: via, la mappa resta piatta.
   _edifici() {
     const map = this._map;
     if (!map || this._modo === "satellite") return;
-    try {
-      if (map.getLayer("building-3d")) map.removeLayer("building-3d");
-      if (!map.getSource("openmaptiles")) return;
-      if (!map.getLayer("fmp-3d")) map.addLayer({
-        id: "fmp-3d", type: "fill-extrusion", source: "openmaptiles", "source-layer": "building", minzoom: 14,
-        filter: ["!", ["has", "hide_3d"]],
-        paint: { "fill-extrusion-color": this._scuro() ? "#4a4f57" : "hsl(35,8%,85%)",
-          "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6],
-          "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0], "fill-extrusion-opacity": 0.85 }
-      });
-      map.setLayoutProperty("fmp-3d", "visibility", this._modo === "3d" ? "visible" : "none");
-    } catch (e) { /* lo stile è cambiato a metà: ci pensa il prossimo style.load */ }
+    try { if (map.getLayer("building-3d")) map.removeLayer("building-3d"); } catch (e) { /* stile cambiato a metà */ }
   }
   _gesti() {
     const map = this._map; if (!map) return;
-    if (this._modo === "3d") { map.dragRotate.enable(); map.touchZoomRotate.enableRotation(); map.touchPitch.enable(); }
-    else { map.dragRotate.disable(); map.touchZoomRotate.disableRotation(); map.touchPitch.disable(); }
+    map.dragRotate.disable(); map.touchZoomRotate.disableRotation(); map.touchPitch.disable();
   }
   _metti(m, forza) {
     if (!forza && m === this._modo) return;
@@ -21886,10 +21900,9 @@ class FaberMappa extends HTMLElement {
     this.querySelectorAll("[data-fmp]").forEach(x => x.classList.toggle("on", x.dataset.fmp === m));
     const map = this._map; if (!map) return;
     this._gesti();
+    map.setMaxZoom(this._maxZoom(m));
     const cambiaStile = forza || (prima === "satellite") !== (m === "satellite");
     if (cambiaStile) map.setStyle(this._stile(m)); else this._edifici();
-    if (m === "3d") map.easeTo({ pitch: 60, bearing: -20, duration: 600 });
-    else if (map.getPitch() || map.getBearing()) map.easeTo({ pitch: 0, bearing: 0, duration: 400 });
   }
   _aggPin() {
     const map = this._map, lib = this._lib, p = this._pos();
