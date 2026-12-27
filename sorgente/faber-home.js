@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.191.0";
+const FH_VERSION = "0.192.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21972,10 +21972,24 @@ class FaberAuto extends HTMLElement {
   // nel dispositivo), apri_su_tablet (false), finestrini_apri_su_tablet (false), clima_su_tablet (true),
   // clima_durata (minuti, quella scelta nell'integrazione: di serie 10)}.
   // Ogni comando chiede conferma; sul tablet a muro (?tablet=) niente «Apri».
+  // Chi li vede: `utenti` = elenco di utenti di HA (nome o id, maiuscole indifferenti); senza elenco tutti.
+  // Gli altri vedono la card solo da guardare. Sul tablet a muro vale la regola del tablet (`tablet`, di
+  // serie true = comandi col tablet, senza «Apri»), qualunque sia l'utente con cui il tablet è entrato.
+  // È solo una protezione della pagina: non toglie i permessi in HA.
   _cmdCfg() {
     const c = this._cfg.comandi;
     if (!c) return null;
-    return Object.assign({ apri_su_tablet: false, finestrini_apri_su_tablet: false, clima_su_tablet: true, clima_durata: 10 }, c === true ? {} : c);
+    const o = Object.assign({ apri_su_tablet: false, finestrini_apri_su_tablet: false, clima_su_tablet: true, clima_durata: 10, tablet: true }, c === true ? {} : c);
+    return this._cmdPuo(o) ? o : null;
+  }
+  _cmdPuo(o) {
+    if (fauTablet()) return o.tablet !== false;
+    const u = o.utenti == null ? null : [].concat(o.utenti);
+    if (!u) return true;
+    const me = this._hass && this._hass.user;
+    if (!me) return false;
+    const chi = [me.id, me.name].filter(Boolean).map(x => String(x).trim().toLowerCase());
+    return u.some(x => chi.includes(String(x).trim().toLowerCase()));
   }
   _cmdE() {
     const c = this._cmdCfg(), m = this._ent(), h = this._hass;
