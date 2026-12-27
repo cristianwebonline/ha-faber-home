@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.184.0";
+const FH_VERSION = "0.185.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -3016,7 +3016,7 @@ class FaberHome extends HTMLElement {
       // allargava su tutta la riga, con un tasto giallo lungo un metro: sta in
       // mezza riga, sulla stessa linea delle righe da due card.
       const primaCard = totCards === 1 ? activeCols.map(c => (c.cards || [])[0]).find(Boolean) : null;
-      const solaPiccola = !this._edit && this._fasciaOra() !== "tel" && primaCard && FH_CARD_PICCOLE.has(primaCard.type);
+      const solaPiccola = !this._edit && this._fasciaOra() !== "tel" && primaCard && (FH_CARD_PICCOLE.has(primaCard.type) || (primaCard.type === "custom:faber-auto" && primaCard.compatta));
       if (solaPiccola) inner.style.setProperty("--fh-n", 2);
       colsToRender.forEach((col, ci) => {
         const colEl = document.createElement("div");
@@ -21189,6 +21189,421 @@ class FaberPulizia extends HTMLElement {
 customElements.define("faber-pulizia", FaberPulizia);
 
 // ===========================================================================
+// FABER AUTO — l'auto di casa (BYD Atto 2 DM-i), SOLA LETTURA (27/12/26)
+// Cristian: dati dell'auto in HA solo da guardare, i comandi restano nell'app
+// BYD. Qui NON c'e nessun tasto che manda qualcosa all'auto.
+// Config: { name, entity: <un'entita qualunque dell'auto, di solito la
+//   batteria>, compatta: true (tessera piccola per la Casa), pagina: "auto"
+//   (dove porta il tocco della tessera), entita: {chiave: entity_id} }
+// Le altre entita si trovano da sole nello stesso dispositivo, dalla chiave di
+// traduzione dell'integrazione byd_vehicle (o dalla fine del nome): cosi se
+// l'auto cambia stanza o nome le card non si rompono.
+// Regole: un dato unknown/unavailable si scrive «non arriva», mai un numero;
+// l'autonomia elettrica, se l'auto non la manda, e totale − benzina e si
+// scrive «stima»; le gomme non hanno colori d'allarme finche l'integrazione
+// non da il suo giudizio (sensori *_tire_status, oggi disattivati).
+// ===========================================================================
+const FAU_CHIAVI = {
+  batteria: ["sensor", "elec_percent", "_livello_batteria"],
+  benzina: ["sensor", "oil_percent", "_livello_carburante"],
+  autonomia: ["sensor", "endurance_mileage", "_autonomia"],
+  aut_benzina: ["sensor", "oil_endurance", "_autonomia_carburante"],
+  aut_elettrica: ["sensor", "ev_endurance", "_autonomia_ev"],
+  km: ["sensor", "total_mileage", "_contachilometri"],
+  velocita: ["sensor", "speed", "_velocita"],
+  potenza: ["sensor", "battery_power", "_battery_power"],
+  tempo_carica: ["sensor", "charge_remaining_time", "_charge_remaining_time"],
+  aggiornato: ["sensor", "last_updated", "_ultimo_aggiornamento"],
+  gps_ora: ["sensor", "gps_last_updated", "_gps_ultimo_aggiornamento"],
+  online: ["binary_sensor", "is_online", "_online"],
+  in_carica: ["binary_sensor", "is_charging", "_in_carica"],
+  spina: ["binary_sensor", "is_charger_connected", "_spina"],
+  porte: ["binary_sensor", "is_any_door_open", "_porte"],
+  finestrini: ["binary_sensor", "is_any_window_open", "_finestrini"],
+  bloccata: ["binary_sensor", "is_locked", "_bloccato"],
+  sentinella: ["binary_sensor", "sentry_status", "_modalita_sentinella"],
+  posizione: ["device_tracker", "location", "_posizione"],
+  g_as: ["sensor", "left_front_tire_pressure", "_pressione_pneumatico_anteriore_sinistro"],
+  g_ad: ["sensor", "right_front_tire_pressure", "_pressione_pneumatico_anteriore_destro"],
+  g_ps: ["sensor", "left_rear_tire_pressure", "_pressione_pneumatico_posteriore_sinistro"],
+  g_pd: ["sensor", "right_rear_tire_pressure", "_pressione_pneumatico_posteriore_destro"],
+  gs_as: ["binary_sensor", "left_front_tire_status", "_stato_pneumatico_anteriore_sinistro"],
+  gs_ad: ["binary_sensor", "right_front_tire_status", "_stato_pneumatico_anteriore_destro"],
+  gs_ps: ["binary_sensor", "left_rear_tire_status", "_stato_pneumatico_posteriore_sinistro"],
+  gs_pd: ["binary_sensor", "right_rear_tire_status", "_stato_pneumatico_posteriore_destro"],
+  perdita: ["binary_sensor", "rapid_tire_leak", "_perdita_rapida_pneumatico"],
+};
+
+// L'auto di fianco, disegnata da noi (crossover compatta, muso a destra).
+// Niente loghi ne immagini prese da altri.
+let fauConta = 0;
+function fauLato(cls, carica) {
+  const u = cls + "-" + (++fauConta);
+  return `<svg class="${cls}" viewBox="0 0 320 124" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="fau-scocca-${u}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#8c9bb0"/><stop offset=".55" stop-color="#5d6c82"/><stop offset="1" stop-color="#3a4558"/>
+      </linearGradient>
+      <linearGradient id="fau-vetro-${u}" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stop-color="#cfe3ff" stop-opacity=".85"/><stop offset="1" stop-color="#4b6386" stop-opacity=".9"/>
+      </linearGradient>
+    </defs>
+    <ellipse cx="162" cy="110" rx="140" ry="7" fill="#000" opacity=".28"/>
+    <path d="M138 19 L226 19" stroke="#2c3442" stroke-width="3" stroke-linecap="round"/>
+    <path d="M18 84 C18 71 24 63 40 60 L92 53 C108 36 128 24 156 22 L218 22 C240 23 256 33 272 50 L294 56
+      C303 59 306 66 306 76 L306 88 C306 93 303 96 299 96 L272 96 A30 30 0 0 0 212 96 L112 96 A30 30 0 0 0 52 96
+      L24 96 C20 96 18 92 18 84 Z" fill="url(#fau-scocca-${u})" stroke="rgba(0,0,0,.35)" stroke-width="1.2"/>
+    <path d="M102 53 C116 39 134 30 158 30 L214 30 C232 30 246 39 260 51 Z" fill="url(#fau-vetro-${u})"/>
+    <path d="M184 30 L184 53" stroke="#3a4558" stroke-width="4"/>
+    <path d="M38 72 L302 70" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>
+    <path d="M128 61 L140 61 M204 61 L216 61" stroke="rgba(0,0,0,.4)" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M22 93 L52 93 A30 30 0 0 1 112 93 L212 93 A30 30 0 0 1 272 93 L302 93" fill="none" stroke="#262c36" stroke-width="7" stroke-linejoin="round"/>
+    <rect x="284" y="61" width="18" height="5" rx="2.5" fill="#f4f8ff"/>
+    <rect x="19" y="66" width="13" height="5" rx="2.5" fill="#ff4d4d"/>
+    <g fill="#1d222b" stroke="#0b0d11" stroke-width="1.5">
+      <circle cx="82" cy="96" r="22"/><circle cx="242" cy="96" r="22"/>
+    </g>
+    <g fill="#9aa6b6"><circle cx="82" cy="96" r="11"/><circle cx="242" cy="96" r="11"/></g>
+    <g fill="#5d6878"><circle cx="82" cy="96" r="4"/><circle cx="242" cy="96" r="4"/></g>
+    ${carica ? `<g class="fau-lampo"><circle cx="160" cy="76" r="15" fill="#4ade80" opacity=".95"/>
+      <path d="M163 64 L153 79 L160 79 L157 89 L167 73 L160 73 Z" fill="#0b2a16"/></g>` : ""}
+  </svg>`;
+}
+
+// L'auto vista dall'alto, muso in alto, per le gomme.
+function fauPianta() {
+  return `<svg class="fau-pianta" viewBox="0 0 120 220" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <g fill="#1d222b"><rect x="12" y="38" width="14" height="40" rx="5"/><rect x="94" y="38" width="14" height="40" rx="5"/>
+      <rect x="12" y="146" width="14" height="40" rx="5"/><rect x="94" y="146" width="14" height="40" rx="5"/></g>
+    <rect x="22" y="10" width="76" height="200" rx="30" fill="#5d6c82" stroke="rgba(0,0,0,.35)"/>
+    <path d="M32 64 Q60 52 88 64 L84 92 Q60 86 36 92 Z" fill="#9fb8d8" opacity=".9"/>
+    <rect x="36" y="96" width="48" height="58" rx="10" fill="#4b5a70"/>
+    <path d="M36 160 Q60 166 84 160 L86 182 Q60 190 34 182 Z" fill="#9fb8d8" opacity=".75"/>
+    <rect x="30" y="14" width="14" height="5" rx="2.5" fill="#f4f8ff"/><rect x="76" y="14" width="14" height="5" rx="2.5" fill="#f4f8ff"/>
+    <rect x="30" y="203" width="14" height="4" rx="2" fill="#ff4d4d"/><rect x="76" y="203" width="14" height="4" rx="2" fill="#ff4d4d"/>
+  </svg>`;
+}
+
+const FAU_CSS = `
+  faber-auto{display:block}
+  .fau{container-type:inline-size;position:relative;overflow:hidden;border-radius:26px;padding:18px 16px 16px;box-sizing:border-box;
+    background-color:rgba(16,22,34,.80);border:1px solid rgba(255,255,255,.10);color:#eaf1f8;
+    backdrop-filter:blur(18px) saturate(140%);-webkit-backdrop-filter:blur(18px) saturate(140%);
+    box-shadow:0 10px 28px rgba(0,0,0,.3);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+    display:flex;flex-direction:column;gap:14px;--fau-c:#5aa9ff;--fau-mut:rgba(234,241,248,.62);--fau-box:rgba(255,255,255,.055);
+    background-image:radial-gradient(120% 70% at 85% 0%,color-mix(in srgb,var(--fau-c) 22%,transparent),transparent 70%)}
+  .fh-app.chiaro .fau{background-color:rgba(255,255,255,.82);border-color:rgba(15,23,42,.1);color:#12161c;
+    box-shadow:0 10px 28px rgba(20,26,40,.1);--fau-mut:rgba(18,22,28,.6);--fau-box:rgba(15,23,42,.045)}
+  .fau[data-tono="verde"]{--fau-c:#4ade80}
+  .fau[data-tono="arancio"]{--fau-c:#ff8a3d}
+  .fau[data-tono="grigio"]{--fau-c:#93a1b0}
+  .fh-app.chiaro .fau[data-tono="verde"]{--fau-c:#15803d}
+  .fh-app.chiaro .fau[data-tono="arancio"]{--fau-c:#c2410c}
+  .fh-app.chiaro .fau{--fau-c2:#1d6fd1}
+  .fau-testa{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .fau-nome{font-size:22px;font-weight:900;letter-spacing:-.02em;line-height:1.1}
+  .fau-agg{font-size:11.5px;font-weight:650;color:var(--fau-mut);margin-top:3px;line-height:1.3}
+  .fau-pill{flex:0 0 auto;padding:6px 11px;border-radius:999px;font-size:11px;font-weight:900;letter-spacing:.03em;white-space:nowrap;
+    color:var(--fau-c);background:color-mix(in srgb,var(--fau-c) 16%,transparent);display:inline-flex;align-items:center;gap:4px}
+  .fau-pill ha-icon{--mdc-icon-size:15px}
+  .fau-alto{display:grid;grid-template-columns:1fr;gap:12px}
+  .fau-scena{display:flex;align-items:center;justify-content:center;min-height:0}
+  .fau-lato{width:100%;max-width:420px;height:auto;display:block}
+  .fau-lampo{animation:fauLampo 1.8s ease-in-out infinite}
+  @keyframes fauLampo{0%,100%{opacity:1}50%{opacity:.45}}
+  @media (prefers-reduced-motion:reduce){.fau-lampo{animation:none}}
+  .fau-energia{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:center;padding:12px;border-radius:20px;background:var(--fau-box)}
+  .fau-anello{position:relative;width:96px;height:96px}
+  .fau-anello svg{width:96px;height:96px;transform:rotate(-90deg);display:block}
+  .fau-anello .fondo{stroke:rgba(127,140,160,.22)}
+  .fau-anello .pieno{stroke:#4ade80;transition:stroke-dashoffset .6s}
+  .fh-app.chiaro .fau-anello .pieno{stroke:#16a34a}
+  .fau-anello-t{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1}
+  .fau-anello-t b{font-size:24px;font-weight:900;letter-spacing:-.02em}
+  .fau-anello-t small{font-size:10px;font-weight:800;color:var(--fau-mut);margin-top:3px;text-transform:uppercase;letter-spacing:.06em}
+  .fau-aut{display:flex;flex-direction:column;gap:7px;min-width:0}
+  .fau-aut-tot{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  .fau-aut-tot b{font-size:30px;font-weight:900;letter-spacing:-.03em;line-height:1}
+  .fau-aut-tot span{font-size:12px;font-weight:750;color:var(--fau-mut)}
+  .fau-riga{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;min-width:0}
+  .fau-riga ha-icon{--mdc-icon-size:17px;flex:0 0 auto;opacity:.85}
+  .fau-riga .v{margin-left:auto;font-weight:900;white-space:nowrap}
+  .fau-riga .nota{font-size:10px;font-weight:800;color:var(--fau-mut);text-transform:uppercase;letter-spacing:.05em}
+  .fau-barra{height:7px;border-radius:999px;background:rgba(127,140,160,.22);overflow:hidden}
+  .fau-barra i{display:block;height:100%;border-radius:inherit;background:#ffb020}
+  .fau-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .fau-box{display:flex;gap:10px;align-items:flex-start;padding:11px 12px;border-radius:16px;background:var(--fau-box);min-width:0;--b-c:#93a1b0}
+  .fau-box[data-c="verde"]{--b-c:#4ade80}.fau-box[data-c="blu"]{--b-c:#5aa9ff}.fau-box[data-c="arancio"]{--b-c:#ff8a3d}
+  .fh-app.chiaro .fau-box[data-c="verde"]{--b-c:#15803d}.fh-app.chiaro .fau-box[data-c="blu"]{--b-c:#1d6fd1}.fh-app.chiaro .fau-box[data-c="arancio"]{--b-c:#c2410c}
+  .fau-box-ic{width:34px;height:34px;border-radius:11px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+    color:var(--b-c);background:color-mix(in srgb,var(--b-c) 16%,transparent)}
+  .fau-box-ic ha-icon{--mdc-icon-size:19px}
+  .fau-box-t{display:flex;flex-direction:column;gap:1px;min-width:0}
+  .fau-box-t small{font-size:10px;font-weight:850;text-transform:uppercase;letter-spacing:.06em;color:var(--fau-mut)}
+  .fau-box-t b{font-size:14px;font-weight:850;line-height:1.2}
+  .fau-box-t span{font-size:11px;font-weight:650;color:var(--fau-mut);line-height:1.25}
+  .fau-non{color:var(--fau-mut);font-style:italic;font-weight:700}
+  .fau-sez{display:flex;flex-direction:column;gap:8px}
+  .fau-sez h4{margin:0;font-size:10.5px;font-weight:900;letter-spacing:.07em;text-transform:uppercase;color:var(--fau-mut)}
+  .fau-gomme{display:grid;grid-template-columns:1fr auto 1fr;align-items:stretch;gap:10px;padding:12px;border-radius:20px;background:var(--fau-box)}
+  .fau-gcol{display:flex;flex-direction:column;justify-content:space-between;gap:8px;min-width:0}
+  .fau-gcol h5{margin:0;font-size:10px;font-weight:900;letter-spacing:.07em;text-transform:uppercase;color:var(--fau-mut)}
+  .fau-g{width:100%;max-width:150px;box-sizing:border-box}
+  .fau-gomme{max-width:520px}
+  .fau-gcol.dx{align-items:flex-end;text-align:right}
+  .fau-g{display:flex;flex-direction:column;gap:1px;padding:8px 10px;border-radius:13px;background:rgba(127,140,160,.10)}
+  .fau-g b{font-size:19px;font-weight:900;letter-spacing:-.02em}
+  .fau-g b small{font-size:11px;font-weight:800;margin-left:2px;opacity:.7}
+  .fau-g span{font-size:10.5px;font-weight:750;color:var(--fau-mut)}
+  .fau-g.male{background:rgba(255,92,92,.18);color:#ff7a7a}
+  .fh-app.chiaro .fau-g.male{color:#c62828}
+  .fau-pianta{width:78px;height:auto;display:block}
+  .fau-nota{font-size:11px;font-weight:650;color:var(--fau-mut);line-height:1.35}
+  .fau-basso{display:flex;flex-direction:column;gap:14px}
+  @container (min-width:760px){
+    .fau{padding:22px 22px 20px}
+    .fau-alto{grid-template-columns:1.1fr 1fr;align-items:center}
+    .fau-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .fau-basso{display:grid;grid-template-columns:1.2fr 1fr;gap:14px;align-items:start}
+  }
+  @container (min-width:1100px){ .fau-grid{grid-template-columns:repeat(3,minmax(0,1fr))} }
+  .fht .fau-mini{width:64px;height:auto;display:block;margin:-4px 0 -6px -4px}
+`;
+
+class FaberAuto extends HTMLElement {
+  static getStubConfig(hass) {
+    const e = Object.keys((hass && hass.entities) || {}).find(x => (hass.entities[x] || {}).translation_key === "elec_percent"
+      && (hass.entities[x] || {}).platform === "byd_vehicle") || "";
+    return { type: "custom:faber-auto", name: "Auto", entity: e };
+  }
+  setConfig(c) {
+    this._cfg = Object.assign({ name: "", entity: "", compatta: false, pagina: "auto", entita: null }, c || {});
+    this._built = false;
+    this._mappa = null;
+    this._firma = "";
+  }
+  getCardSize() { return this._cfg && this._cfg.compatta ? 2 : 8; }
+  set hass(h) { this._hass = h; this._update(); }
+  _nome() { return this._cfg.name || "Auto"; }
+
+  _ent() {
+    const h = this._hass, reg = (h && h.entities) || {};
+    if (this._mappa && this._mappa.reg === reg) return this._mappa.m;
+    const m = {};
+    const dev = (reg[this._cfg.entity] || {}).device_id;
+    const mie = dev ? Object.keys(reg).filter(e => reg[e].device_id === dev) : [];
+    Object.keys(FAU_CHIAVI).forEach(k => {
+      const [dom, tk, fine] = FAU_CHIAVI[k];
+      const del = mie.filter(e => e.startsWith(dom + "."));
+      m[k] = del.find(e => reg[e].translation_key === tk) || del.find(e => e.endsWith(fine)) || null;
+    });
+    Object.assign(m, this._cfg.entita || {});
+    this._mappa = { reg, m };
+    return m;
+  }
+  // Lo stato vero, o null se Home Assistant non lo sa (unknown/unavailable).
+  _s(k) {
+    const id = this._ent()[k];
+    const s = id && this._hass.states[id];
+    return s && !["unavailable", "unknown", ""].includes(s.state) ? s : null;
+  }
+  _n(k) { const s = this._s(k); return s && isFinite(parseFloat(s.state)) ? parseFloat(s.state) : null; }
+  _on(k) { const s = this._s(k); return s ? s.state === "on" : null; }
+  _c(k) { return !!this._ent()[k]; }
+
+  _ora(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d)) return "";
+    const ora = d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    const oggi = new Date(); oggi.setHours(0, 0, 0, 0);
+    const g = new Date(d); g.setHours(0, 0, 0, 0);
+    const diff = Math.round((oggi - g) / 86400000);
+    if (diff === 0) return "alle " + ora;
+    if (diff === 1) return "ieri alle " + ora;
+    return "il " + d.toLocaleDateString("it-IT", { day: "numeric", month: "short" }) + " alle " + ora;
+  }
+  _km(x) { return x == null ? null : Math.round(x).toLocaleString("it-IT") + " km"; }
+
+  // Tutto quello che serve per dirlo, calcolato in un posto solo.
+  dati() {
+    const h = this._hass;
+    if (!h || !this._cfg || !this._cfg.entity) return null;
+    const d = {};
+    d.bat = this._n("batteria"); d.benz = this._n("benzina");
+    d.aut = this._n("autonomia"); d.autB = this._n("aut_benzina");
+    d.autE = this._n("aut_elettrica"); d.autEstima = false;
+    if (d.autE == null && d.aut != null && d.autB != null && d.aut - d.autB >= 0) { d.autE = d.aut - d.autB; d.autEstima = true; }
+    d.km = this._n("km"); d.vel = this._n("velocita"); d.pot = this._n("potenza");
+    d.spina = this._on("spina"); d.carica = this._on("in_carica");
+    const tc = this._s("tempo_carica"); d.tempo = tc ? tc.state : null;
+    d.chiusa = this._on("bloccata") == null ? null : !this._on("bloccata");
+    d.porte = this._on("porte"); d.fin = this._on("finestrini"); d.sent = this._on("sentinella");
+    d.online = this._on("online");
+    const ag = this._s("aggiornato"); d.agg = ag ? ag.state : null;
+    const go = this._s("gps_ora"); d.gpsOra = go ? go.state : null;
+    const pos = this._s("posizione");
+    if (!pos) d.pos = null;
+    else if (pos.state === "home") d.pos = "A casa";
+    else if (pos.state === "not_home") d.pos = "Fuori casa";
+    else {
+      const z = h.states["zone." + pos.state];
+      d.pos = (z && z.attributes.friendly_name) || pos.state;
+    }
+    d.gomme = ["as", "ad", "ps", "pd"].map(k => ({ k, v: this._n("g_" + k),
+      male: this._on("gs_" + k) === true, giudizio: this._c("gs_" + k) && this._on("gs_" + k) != null }));
+    d.perdita = this._on("perdita") === true;
+    d.giudizioGomme = d.gomme.some(g => g.giudizio) || this._on("perdita") != null;
+    // Nessun dato principale: Home Assistant non raggiunge l'auto.
+    d.niente = d.bat == null && d.aut == null && d.benz == null;
+    d.aperta = d.chiusa === false || d.porte === true || d.fin === true;
+    d.tono = d.niente ? "grigio" : d.carica ? "verde" : d.aperta || d.perdita || d.gomme.some(g => g.male) ? "arancio" : "blu";
+    return d;
+  }
+
+  _update() {
+    const d = this.dati();
+    if (!d) return;
+    const firma = JSON.stringify(d) + (this._cfg.compatta ? "c" : "g") + new Date().getDate();
+    if (firma === this._firma && this._built) return;
+    this._firma = firma;
+    if (this._cfg.compatta) this._disegnaTessera(d); else this._disegnaGrande(d);
+  }
+
+  _non() { return `<span class="fau-non">non arriva</span>`; }
+
+  // ------------------------------------------------- tessera per la Casa
+  _disegnaTessera(d) {
+    if (!this._built) {
+      this._built = true;
+      this.innerHTML = `<style>${FHT_CSS}${FAU_CSS}</style>
+        <div class="fht tap" data-card>
+          <div class="fht-top"><span data-auto></span><span class="fht-pill" data-pill></span></div>
+          <div class="fht-testo"><div class="fht-title" data-titolo></div>
+            <div class="fht-stato" data-stato></div><div class="fht-sub" data-sub></div></div>
+        </div>`;
+      this.querySelector("[data-card]").addEventListener("click", () => { fhVibra(8); this._vai(); });
+    }
+    const card = this.querySelector("[data-card]");
+    card.dataset.tono = d.tono;
+    this.querySelector("[data-auto]").innerHTML = fauLato("fau-mini", d.carica === true);
+    this.querySelector("[data-titolo]").textContent = this._nome();
+    this.querySelector("[data-stato]").textContent = d.niente ? "I dati non arrivano"
+      : d.aut != null ? this._km(d.aut) + " di autonomia" : "Autonomia: non arriva";
+    const sub = [];
+    if (!d.niente) {
+      if (d.carica) sub.push(d.tempo ? "In carica · piena tra " + d.tempo : "In carica");
+      sub.push("Benzina " + (d.benz == null ? "non arriva" : Math.round(d.benz) + "%"));
+      if (d.pos) sub.push(d.pos);
+      if (d.chiusa === false) sub.push("aperta");
+    } else sub.push("Home Assistant non raggiunge l'auto");
+    this.querySelector("[data-sub]").textContent = sub.join(" · ");
+    const pill = this.querySelector("[data-pill]");
+    pill.hidden = d.bat == null;
+    pill.innerHTML = d.bat == null ? "" : `<ha-icon icon="${d.carica ? "mdi:battery-charging" : "mdi:battery"}"></ha-icon>${Math.round(d.bat)}%`;
+  }
+
+  // Il tocco porta alla pagina Auto di Faber Home (hash = id della pagina).
+  _vai() {
+    const p = this._cfg.pagina;
+    if (p) {
+      if (decodeURIComponent((location.hash || "").slice(1)) !== p) location.hash = p;
+      return;
+    }
+    this._info("batteria");
+  }
+  _info(k) {
+    const e = this._ent()[k];
+    if (e) this.dispatchEvent(new CustomEvent("hass-more-info", { bubbles: true, composed: true, detail: { entityId: e } }));
+  }
+
+  // ------------------------------------------------------- card grande
+  _disegnaGrande(d) {
+    this._built = true;
+    const non = this._non();
+    const pct = x => x == null ? non : Math.round(x) + "%";
+    const box = (c, ic, tit, val, sotto, k) => `<div class="fau-box" data-c="${c}"${k ? ` data-k="${k}"` : ""}>
+        <div class="fau-box-ic"><ha-icon icon="${ic}"></ha-icon></div>
+        <div class="fau-box-t"><small>${tit}</small><b>${val}</b>${sotto ? `<span>${sotto}</span>` : ""}</div></div>`;
+    // Pillola in alto: chiusa / aperta / non arriva.
+    const pill = d.niente ? `<span class="fau-pill"><ha-icon icon="mdi:cloud-off-outline"></ha-icon>Dati non arrivano</span>`
+      : d.carica ? `<span class="fau-pill"><ha-icon icon="mdi:ev-station"></ha-icon>In carica</span>`
+      : d.chiusa === true ? `<span class="fau-pill"><ha-icon icon="mdi:lock"></ha-icon>Chiusa</span>`
+      : d.chiusa === false ? `<span class="fau-pill"><ha-icon icon="mdi:lock-open-variant"></ha-icon>Aperta</span>`
+      : `<span class="fau-pill"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Serratura: non arriva</span>`;
+    const agg = [];
+    agg.push("Dati dell'auto " + (d.agg ? "aggiornati " + this._ora(d.agg) : "· ora dell'ultimo aggiornamento non arriva"));
+    if (d.gpsOra) agg.push("posizione " + this._ora(d.gpsOra));
+    // Anello della batteria.
+    const R = 40, C = 2 * Math.PI * R, fr = d.bat == null ? 0 : Math.max(0, Math.min(100, d.bat)) / 100;
+    const anello = `<div class="fau-anello"><svg viewBox="0 0 96 96"><circle class="fondo" cx="48" cy="48" r="${R}" fill="none" stroke-width="9"/>
+        <circle class="pieno" cx="48" cy="48" r="${R}" fill="none" stroke-width="9" stroke-linecap="round"
+          stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${(C * (1 - fr)).toFixed(1)}"/></svg>
+        <div class="fau-anello-t"><b>${d.bat == null ? "–" : Math.round(d.bat) + "%"}</b><small>${d.bat == null ? "non arriva" : "batteria"}</small></div></div>`;
+    const energia = `<div class="fau-energia">${anello}
+        <div class="fau-aut">
+          <div class="fau-aut-tot"><b>${d.aut == null ? "–" : this._km(d.aut)}</b><span>${d.aut == null ? "autonomia: non arriva" : "di autonomia in tutto"}</span></div>
+          <div class="fau-riga"><ha-icon icon="mdi:gas-station"></ha-icon>Benzina<span class="v">${pct(d.benz)}</span></div>
+          <div class="fau-barra"><i style="width:${d.benz == null ? 0 : Math.max(0, Math.min(100, d.benz))}%"></i></div>
+          <div class="fau-riga"><ha-icon icon="mdi:road-variant"></ha-icon>Con la benzina<span class="v">${d.autB == null ? non : this._km(d.autB)}</span></div>
+          <div class="fau-riga"><ha-icon icon="mdi:lightning-bolt"></ha-icon>${d.autEstima ? "Elettrico <span class=\"nota\">stima</span>" : "In elettrico"}
+            <span class="v">${d.autE == null ? non : (d.autEstima ? "circa " : "") + this._km(d.autE)}</span></div>
+        </div></div>`;
+    // Ricarica.
+    let rT, rS = "", rC = "grigio", rI = "mdi:power-plug-off-outline";
+    if (d.carica === true) {
+      rT = "In carica"; rC = "verde"; rI = "mdi:ev-station";
+      const p = [];
+      if (d.pot != null && d.pot !== 0) p.push((Math.abs(d.pot) / 1000).toLocaleString("it-IT", { maximumFractionDigits: 1 }) + " kW");
+      p.push(d.tempo ? "piena tra " + d.tempo : "tempo alla carica piena: non arriva");
+      rS = p.join(" · ");
+    } else if (d.spina === true) { rT = "Spina attaccata"; rS = "non sta caricando"; rC = "blu"; rI = "mdi:power-plug-outline"; }
+    else if (d.spina === false) { rT = "Spina staccata"; rS = d.carica === false ? "non in carica" : ""; }
+    else rT = non;
+    const chiusa = d.chiusa == null ? non : d.chiusa ? "Chiusa" : "Aperta";
+    const pf = [];
+    if (d.porte == null && d.fin == null) pf.push(non);
+    else {
+      pf.push(d.porte == null ? "Porte: non arriva" : d.porte ? "Una porta aperta" : "Porte chiuse");
+      pf.push(d.fin == null ? "finestrini: non arriva" : d.fin ? "un finestrino aperto" : "finestrini chiusi");
+    }
+    const mov = d.vel != null && d.vel > 0 ? "in marcia · " + Math.round(d.vel) + " km/h" : d.vel === 0 ? "ferma" : "";
+    const griglia = `<div class="fau-grid">
+        ${box(rC, rI, "Ricarica", rT, rS, "in_carica")}
+        ${box(d.chiusa === false ? "arancio" : d.chiusa ? "blu" : "grigio", d.chiusa === false ? "mdi:lock-open-variant" : "mdi:car-key", "Serratura", chiusa, "", "bloccata")}
+        ${box(d.porte || d.fin ? "arancio" : d.porte === false ? "blu" : "grigio", "mdi:car-door", "Porte e finestrini", pf[0], pf[1] || "", "porte")}
+        ${box(d.sent ? "blu" : "grigio", "mdi:shield-car", "Sentinella", d.sent == null ? non : d.sent ? "Accesa" : "Spenta", "", "sentinella")}
+        ${box("blu", "mdi:counter", "Chilometri", d.km == null ? non : this._km(d.km), mov, "km")}
+        ${box(d.pos === "A casa" ? "verde" : "blu", "mdi:map-marker", "Dove", d.pos || non, d.gpsOra ? "posizione " + this._ora(d.gpsOra) : "", "posizione")}
+        ${box(d.online ? "verde" : "grigio", "mdi:cloud-outline", "Collegamento", d.online == null ? non : d.online ? "In linea" : "Non in linea", "col servizio BYD", "online")}
+      </div>`;
+    // Gomme.
+    const g = Object.fromEntries(d.gomme.map(x => [x.k, x]));
+    const gomma = (x, t) => `<div class="fau-g${x.male ? " male" : ""}"><b>${x.v == null ? "–" : x.v.toLocaleString("it-IT", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}<small>${x.v == null ? "" : "bar"}</small></b>
+        <span>${x.v == null ? "non arriva" : t}${x.male ? " · da controllare" : ""}</span></div>`;
+    const notaGomme = d.perdita ? "L'auto segnala una perdita rapida di pressione: controlla le gomme."
+      : d.giudizioGomme ? "Il rosso compare solo se è l'auto a dire che una gomma va controllata."
+      : "Solo la pressione, senza allarmi: il giudizio dell'auto sulle gomme (sensori «Stato pneumatico») in Home Assistant è spento. Gli allarmi veri li dà il cruscotto dell'auto.";
+    const gomme = `<div class="fau-sez"><h4>Gomme</h4>
+        <div class="fau-gomme">
+          <div class="fau-gcol"><h5>Sinistra</h5>${gomma(g.as, "davanti")}${gomma(g.ps, "dietro")}</div>
+          ${fauPianta()}
+          <div class="fau-gcol dx"><h5>Destra</h5>${gomma(g.ad, "davanti")}${gomma(g.pd, "dietro")}</div>
+        </div><div class="fau-nota">${notaGomme}</div></div>`;
+    this.innerHTML = `<style>${FAU_CSS}</style>
+      <div class="fau" data-tono="${d.tono}">
+        <div class="fau-testa"><div><div class="fau-nome">${fhEsc(this._nome())}</div>
+          <div class="fau-agg">${agg.join(" · ")}</div></div>${pill}</div>
+        <div class="fau-alto"><div class="fau-scena">${fauLato("fau-lato", d.carica === true)}</div>${energia}</div>
+        <div class="fau-basso"><div class="fau-sez"><h4>Stato</h4>${griglia}</div>${gomme}</div>
+        <div class="fau-nota">Solo da guardare: i comandi dell'auto restano nell'app BYD.${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}</div>
+      </div>`;
+    this.querySelectorAll(".fau-box[data-k]").forEach(b => b.addEventListener("click", () => this._info(b.dataset.k)));
+  }
+}
+customElements.define("faber-auto", FaberAuto);
+
+// ===========================================================================
 // FABER PLAYER — casse Alexa, Fire TV, cassa del bagno
 // Una card per tutte: se ne passi piu d'una (entities) si sceglie la cassa
 // dalle chip in alto. I tasti sono quelli che l'apparecchio dichiara.
@@ -22472,6 +22887,7 @@ customElements.define("faber-spesa", FaberSpesa);
 
 window.customCards = window.customCards || [];
 const existingCards = window.customCards.map(x => x.type);
+if (!existingCards.includes("faber-auto")) window.customCards.push({ type: "faber-auto", name: "Faber Auto", description: "L'auto di casa (BYD): batteria, benzina, autonomia, ricarica, porte, gomme. Solo da guardare.", preview: false });
 if (!existingCards.includes("faber-cancello")) {
   window.customCards.push({
     type: "faber-cancello",
