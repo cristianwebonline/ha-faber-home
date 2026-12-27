@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.188.0";
+const FH_VERSION = "0.189.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21478,6 +21478,7 @@ class FaberAuto extends HTMLElement {
   getCardSize() { return this._cfg && this._cfg.compatta ? 2 : 8; }
   set hass(h) { this._hass = h; this._update(); }
   _nome() { return this._cfg.name || "Auto"; }
+  _chiavi() { return FAU_CHIAVI; }
 
   _ent() {
     const h = this._hass, reg = (h && h.entities) || {};
@@ -21485,8 +21486,9 @@ class FaberAuto extends HTMLElement {
     const m = {};
     const dev = (reg[this._cfg.entity] || {}).device_id;
     const mie = dev ? Object.keys(reg).filter(e => reg[e].device_id === dev) : [];
-    Object.keys(FAU_CHIAVI).forEach(k => {
-      const [dom, tk, fine] = FAU_CHIAVI[k];
+    const chiavi = this._chiavi();
+    Object.keys(chiavi).forEach(k => {
+      const [dom, tk, fine] = chiavi[k];
       const del = mie.filter(e => e.startsWith(dom + "."));
       m[k] = del.find(e => reg[e].translation_key === tk) || del.find(e => e.endsWith(fine)) || null;
     });
@@ -21729,6 +21731,395 @@ class FaberAuto extends HTMLElement {
   }
 }
 customElements.define("faber-auto", FaberAuto);
+
+// ===========================================================================
+// FABER AUTO CONSUMI — km, consumi, ricariche, costo a km e consigli (27/12/26)
+// ---------------------------------------------------------------------------
+// Sotto la card dell'auto, nella pagina Auto. Regole (Cristian):
+// - mai numeri inventati: quello che non arriva non si scrive, e con pochi
+//   giorni di storico si dice «dati da ...»;
+// - i consumi sono quelli che calcola l'auto (app BYD, «Leggi dati energia»);
+// - i km si contano dal contachilometri (statistiche di HA + storico);
+// - i costi solo coi prezzi della config (numero o entità); senza prezzo
+//   la riga dice di metterlo;
+// - i consigli li dà l'AI SOLO al tocco (script di HA, al massimo uno
+//   all'ora); al modello va un riassunto senza posizione né targa.
+// Config: entity (un'entità dell'auto), prezzo_kwh (numero o entità),
+// prezzo_benzina (numero o entità), prezzo_colonnina (numero o entità),
+// perdite_ricarica (% in più presa→batteria, di serie 10), batteria_kwh,
+// km_elettrici (dati dichiarati, per la stima elettrica), benzina_info
+// (prefisso dei sensori «Benzina self … zona»), consigli (script),
+// consigli_sensore (sensore con l'ultima risposta), casa (testo per l'AI).
+// ===========================================================================
+const FAC_CHIAVI = Object.assign({}, FAU_CHIAVI, {
+  b50: ["sensor", "last_50km_avg_fuel_consumption", "_last_50km_average_fuel_consumption"],
+  e50: ["sensor", "last_50km_avg_ev_consumption", "_last_50km_average_ev_consumption"],
+  bSempre: ["sensor", "lifetime_avg_fuel_consumption", "_lifetime_average_fuel_consumption"],
+  eSempre: ["sensor", "lifetime_avg_ev_consumption", "_lifetime_average_ev_consumption"],
+  d_guida: ["sensor", "energy_last_50km_drive_distribution", "_last_50km_drive_distribution"],
+  d_elettr: ["sensor", "energy_last_50km_elect_distribution", "_last_50km_electric_distribution"],
+  d_clima: ["sensor", "energy_last_50km_air_distribution", "_last_50km_hvac_distribution"],
+  d_altro: ["sensor", "energy_last_50km_other_distribution", "_last_50km_other_distribution"],
+  g7: ["sensor", "energy_self_graph_today", "_today_s_energy_consumption"],
+  g7m: ["sensor", "energy_auto_model_graph_today", "_today_s_model_average_consumption"],
+});
+
+const FAC_CSS = `
+  faber-auto-consumi{display:block}
+  .fac{gap:16px}
+  .fac-avv{display:flex;gap:9px;align-items:flex-start;padding:10px 12px;border-radius:14px;font-size:12px;font-weight:700;line-height:1.35;
+    background:color-mix(in srgb,#ffb020 14%,transparent);color:inherit}
+  .fac-avv ha-icon{--mdc-icon-size:18px;color:#ffb020;flex:0 0 auto}
+  .fh-app.chiaro .fac-avv ha-icon{color:#b45309}
+  .fac-km{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .fac-kmb{padding:11px 10px;border-radius:16px;background:var(--fau-box);min-width:0}
+  .fac-kmb small{display:block;font-size:10px;font-weight:850;text-transform:uppercase;letter-spacing:.06em;color:var(--fau-mut)}
+  .fac-kmb b{display:block;font-size:21px;font-weight:900;letter-spacing:-.02em;margin-top:2px;white-space:nowrap}
+  .fac-kmb b small{display:inline;font-size:12px;letter-spacing:0;text-transform:none;margin-left:2px}
+  .fac-kmb span{display:block;font-size:10.5px;font-weight:700;color:var(--fau-mut);margin-top:2px;line-height:1.25}
+  .fac-due{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .fac-c{padding:11px 12px;border-radius:16px;background:var(--fau-box);min-width:0;display:flex;flex-direction:column;gap:3px}
+  .fac-c .tit{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:900;text-transform:uppercase;letter-spacing:.06em;color:var(--fau-mut)}
+  .fac-c .tit ha-icon{--mdc-icon-size:16px;color:var(--c,#5aa9ff)}
+  .fac-c b{font-size:20px;font-weight:900;letter-spacing:-.02em;white-space:nowrap}
+  .fac-c b small{font-size:11.5px;font-weight:800;letter-spacing:0;margin-left:3px;opacity:.75}
+  .fac-c span{font-size:11px;font-weight:700;color:var(--fau-mut);line-height:1.3}
+  .fac-dist{display:flex;height:10px;border-radius:999px;overflow:hidden;background:rgba(127,140,160,.22)}
+  .fac-dist i{display:block;height:100%}
+  .fac-leg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;font-weight:750;color:var(--fau-mut)}
+  .fac-leg span{display:inline-flex;align-items:center;gap:5px}
+  .fac-leg span::before{content:"";width:9px;height:9px;border-radius:3px;background:var(--q)}
+  .fac-g7{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;align-items:end;height:92px;padding:8px 10px 0;border-radius:16px;background:var(--fau-box)}
+  .fac-g7 div{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:3px;min-width:0}
+  .fac-g7 .bb{display:flex;gap:2px;align-items:flex-end;height:52px;width:100%;justify-content:center}
+  .fac-g7 .bb i{display:block;width:40%;max-width:12px;border-radius:4px 4px 1px 1px;background:#ffb020;min-height:2px}
+  .fac-g7 .bb i.m{background:rgba(127,140,160,.55)}
+  .fac-g7 b{font-size:10.5px;font-weight:850;white-space:nowrap}
+  .fac-g7 span{font-size:9.5px;font-weight:750;color:var(--fau-mut);padding-bottom:6px}
+  .fac-costi{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:16px;background:var(--fau-box)}
+  .fac-cr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center}
+  .fac-cr ha-icon{--mdc-icon-size:19px;color:var(--c)}
+  .fac-cr .n{font-size:13px;font-weight:800;min-width:0}
+  .fac-cr .n span{display:block;font-size:10.5px;font-weight:700;color:var(--fau-mut);line-height:1.3}
+  .fac-cr .v{text-align:right;font-weight:900;font-size:15px;white-space:nowrap}
+  .fac-cr .v span{display:block;font-size:10.5px;font-weight:750;color:var(--fau-mut)}
+  .fac-cr + .fac-cr{border-top:1px solid rgba(127,140,160,.16);padding-top:7px}
+  .fac-fonte{font-size:10.5px;font-weight:650;color:var(--fau-mut);line-height:1.4}
+  .fac-link{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:8px 12px;border-radius:999px;border:0;cursor:pointer;
+    background:var(--fau-box);color:inherit;font:inherit;font-size:12.5px;font-weight:800;text-decoration:none}
+  .fac-link ha-icon{--mdc-icon-size:17px;color:#5aa9ff}
+  .fac-ai{display:flex;flex-direction:column;gap:9px;padding:12px;border-radius:18px;
+    background:linear-gradient(135deg,color-mix(in srgb,#a78bfa 16%,transparent),color-mix(in srgb,#5aa9ff 10%,transparent))}
+  .fac-aib{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:11px 16px;border-radius:14px;border:0;cursor:pointer;
+    background:#7c5cff;color:#fff;font:inherit;font-size:14px;font-weight:850;min-height:44px}
+  .fac-aib[disabled]{opacity:.6;cursor:default}
+  .fac-aib ha-icon{--mdc-icon-size:19px}
+  .fac-ai ul{margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:6px;font-size:13px;font-weight:650;line-height:1.4}
+  .fac-ai p{margin:0;font-size:13px;font-weight:650;line-height:1.4}
+  .fac-ai .ora{font-size:10.5px;font-weight:750;color:var(--fau-mut)}
+  .fac-ai .ko{color:#ff7a7a;font-weight:800}
+  .fh-app.chiaro .fac-ai .ko{color:#c62828}
+  .fac-corpo{display:flex;flex-direction:column;gap:16px}
+  @container (min-width:760px){
+    .fac-corpo{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+  }
+`;
+
+class FaberAutoConsumi extends FaberAuto {
+  static getStubConfig(hass) {
+    const c = FaberAuto.getStubConfig(hass);
+    return { type: "custom:faber-auto-consumi", entity: c.entity };
+  }
+  setConfig(c) {
+    super.setConfig(Object.assign({ perdite_ricarica: 10, prezzo_kwh: null, prezzo_benzina: null, prezzo_colonnina: null,
+      batteria_kwh: null, km_elettrici: null, benzina_info: "sensor.benzina_self", consigli: "", consigli_sensore: "", casa: "" }, c || {}));
+    this._storia = null; this._storiaTs = 0; this._ai = null;
+  }
+  _chiavi() { return FAC_CHIAVI; }
+  getCardSize() { return 9; }
+  set hass(h) {
+    this._hass = h;
+    if (Date.now() - this._storiaTs > 30 * 60000) { this._storiaTs = Date.now(); this._caricaStoria(); }
+    this._update();
+  }
+  // Numero da config: un numero, oppure un'entità con il numero.
+  _prezzo(v) {
+    if (v == null || v === "") return null;
+    if (typeof v === "number") return isFinite(v) ? { v, ent: null } : null;
+    const s = String(v).trim();
+    if (/^[a-z_]+\.[a-z0-9_]+$/.test(s)) {
+      const st = this._hass.states[s];
+      const n = st ? parseFloat(st.state) : NaN;
+      return isFinite(n) ? { v: n, ent: s, st } : null;
+    }
+    const n = parseFloat(s.replace(",", "."));
+    return isFinite(n) ? { v: n, ent: null } : null;
+  }
+
+  // Storico: km dal contachilometri (statistiche orarie + storia), ricariche dalla storia.
+  async _caricaStoria() {
+    const h = this._hass, m = this._ent();
+    if (!h || !m.km) return;
+    const ora = Date.now(), inizio = ora - 31 * 86400000;
+    const ids = [m.km, m.batteria, m.in_carica].filter(Boolean);
+    try {
+      const [hist, st] = await Promise.all([
+        h.callWS({ type: "history/history_during_period", start_time: new Date(inizio).toISOString(), end_time: new Date(ora).toISOString(),
+          entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false }),
+        h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(inizio).toISOString(), end_time: new Date(ora).toISOString(),
+          statistic_ids: [m.km], period: "hour", types: ["max"] }),
+      ]);
+      const pts = id => ((hist && hist[id]) || []).map(p => ({
+        t: p.lu !== undefined ? p.lu * 1000 : new Date(p.last_updated || p.last_changed || p.lc).getTime(),
+        s: p.s !== undefined ? p.s : p.state,
+      })).filter(p => isFinite(p.t)).sort((a, b) => a.t - b.t);
+      const tempo = x => typeof x === "number" ? x : new Date(x).getTime();
+      const kmP = [];
+      ((st && st[m.km]) || []).forEach(r => { const v = parseFloat(r.max); if (isFinite(v)) kmP.push({ t: tempo(r.end), v, ini: tempo(r.start) }); });
+      pts(m.km).forEach(p => { const v = parseFloat(p.s); if (isFinite(v)) kmP.push({ t: p.t, v, ini: p.t }); });
+      kmP.sort((a, b) => a.t - b.t);
+      const batP = pts(m.batteria).map(p => ({ t: p.t, v: parseFloat(p.s) })).filter(p => isFinite(p.v));
+      const carP = m.in_carica ? pts(m.in_carica).filter(p => p.s === "on" || p.s === "off") : [];
+      this._storia = { kmP, batP, carP, ts: ora };
+    } catch (e) {
+      this._storia = { errore: true, ts: ora };
+    }
+    this._firma = "";
+    this._update();
+  }
+  _valoreA(p, t) { let v = null; for (const x of p) { if (x.t <= t) v = x.v; else break; } return v; }
+
+  _calcola() {
+    const d = this.dati();
+    if (!d) return null;
+    const c = { d };
+    const s = this._storia;
+    // Km
+    const ora = Date.now();
+    const mezzanotte = new Date(); mezzanotte.setHours(0, 0, 0, 0);
+    c.km = null; c.dal = null;
+    if (s && s.kmP && d.km != null) {
+      const p = s.kmP;
+      if (p.length) {
+        c.dal = Math.min(...p.map(x => x.ini));
+        const fin = (start) => {
+          let base = this._valoreA(p, start), parz = false;
+          if (base == null) { base = p[0].v; parz = true; }
+          return { v: Math.max(0, d.km - base), parz };
+        };
+        c.km = { oggi: fin(mezzanotte.getTime()), g7: fin(ora - 7 * 86400000), g30: fin(ora - 30 * 86400000) };
+      }
+    }
+    if (c.dal == null && s && s.batP && s.batP.length) c.dal = s.batP[0].t;
+    c.giorni = c.dal ? (ora - c.dal) / 86400000 : 0;
+    // Ricariche (solo quelle che Home Assistant ha visto: storico di ~10 giorni)
+    c.ric = null;
+    if (s && s.carP) {
+      const sess = [];
+      let on = null;
+      s.carP.forEach(x => {
+        if (x.s === "on" && on == null) on = x.t;
+        else if (x.s === "off" && on != null) { sess.push([on, x.t]); on = null; }
+      });
+      if (on != null) sess.push([on, ora]);
+      let pct = 0, conPct = 0;
+      sess.forEach(([a, b]) => {
+        const va = this._valoreA(s.batP, a), vb = b >= ora && d.bat != null ? d.bat : this._valoreA(s.batP, b);
+        if (va != null && vb != null && vb >= va) { pct += vb - va; conPct++; }
+      });
+      c.ric = { n: sess.length, pct, conPct, dal: s.carP.length ? s.carP[0].t : null };
+    }
+    // Consumi dell'auto
+    const n = k => this._n(k);
+    c.b50 = n("b50"); c.e50 = n("e50"); c.bS = n("bSempre"); c.eS = n("eSempre");
+    c.dist = ["d_guida", "d_elettr", "d_clima", "d_altro"].map(k => n(k));
+    const g = this._s("g7"), gm = this._s("g7m");
+    c.g7 = g && Array.isArray(g.attributes.daily_values) ? g.attributes.daily_values.map(Number) : null;
+    c.g7m = gm && Array.isArray(gm.attributes.daily_values) ? gm.attributes.daily_values.map(Number) : null;
+    c.consumiOra = g ? g.last_updated : null;
+    // Prezzi
+    c.pk = this._prezzo(this._cfg.prezzo_kwh);
+    c.pb = this._prezzo(this._cfg.prezzo_benzina);
+    c.pc = this._prezzo(this._cfg.prezzo_colonnina);
+    const pre = this._cfg.benzina_info;
+    const stS = x => this._hass.states[pre + x];
+    c.bInfo = pre ? { n: stS("_distributori_zona"), min: stS("_minimo_zona"), del: stS("_prezzi_del") } : null;
+    // Costo a km. Benzina: consumo vero (ultimi 50 km, se no di sempre).
+    c.lt = c.b50 != null && c.b50 > 0 ? { v: c.b50, da: "ultimi 50 km" } : c.bS != null && c.bS > 0 ? { v: c.bS, da: "da sempre" } : null;
+    c.costoB = c.lt && c.pb ? c.lt.v * c.pb.v / 100 : null;
+    // Elettrico: i kWh/100 km di un viaggio in elettrico l'auto non li dà a parte
+    // (quelli dei 50 km sono misti col motore): stima dal dato dichiarato.
+    const bk = parseFloat(this._cfg.batteria_kwh), ke = parseFloat(this._cfg.km_elettrici);
+    c.kwh100 = bk > 0 && ke > 0 ? bk / ke * 100 : null;
+    const perd = Math.max(0, parseFloat(this._cfg.perdite_ricarica) || 0);
+    c.perd = perd;
+    c.costoE = c.kwh100 && c.pk ? c.kwh100 * (1 + perd / 100) * c.pk.v / 100 : null;
+    c.costoC = c.kwh100 && c.pc ? c.kwh100 * c.pc.v / 100 : null;
+    // Consigli: l'ultima risposta salvata in HA
+    const cs = this._cfg.consigli_sensore && this._hass.states[this._cfg.consigli_sensore];
+    c.cons = cs && cs.attributes.testo && !["unknown", "unavailable"].includes(cs.state) ? { testo: cs.attributes.testo, ora: cs.state } : null;
+    return c;
+  }
+
+  _update() {
+    const c = this._calcola();
+    if (!c) return;
+    const firma = JSON.stringify([c, this._ai]) + new Date().getHours();
+    if (firma === this._firma && this._built) return;
+    this._firma = firma;
+    this._disegna(c);
+  }
+
+  _num(x, cifre) { return x == null || !isFinite(x) ? "--" : x.toLocaleString("it-IT", { minimumFractionDigits: cifre || 0, maximumFractionDigits: cifre || 0 }); }
+  _giorno(t) { return new Date(t).toLocaleDateString("it-IT", { day: "numeric", month: "long" }); }
+  _dalTesto(c) {
+    if (!c.dal) return "";
+    const d = new Date(c.dal);
+    return "dal " + d.toLocaleDateString("it-IT", { day: "numeric", month: "long" }) + " alle " + d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+  }
+
+  // Testo da mandare all'AI: solo numeri dell'auto e prezzi, niente posizione né targa.
+  _riassunto(c) {
+    const d = c.d, r = [], f = (x, k) => this._num(x, k);
+    r.push(`Dati dell'auto letti da Home Assistant il ${new Date().toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}.`);
+    r.push(c.dal ? `Storico in Home Assistant ${this._dalTesto(c)} (${f(c.giorni, 1)} giorni).` : "Storico in Home Assistant: non ancora disponibile.");
+    if (d.bat != null) r.push(`Batteria ${f(d.bat)}%.`);
+    if (d.benz != null) r.push(`Serbatoio benzina ${f(d.benz)}%.`);
+    if (d.aut != null) r.push(`Autonomia totale ${f(d.aut)} km${d.autB != null ? `, di cui con la benzina ${f(d.autB)} km` : ""}.`);
+    if (d.km != null) r.push(`Contachilometri ${f(d.km)} km (auto quasi nuova se sono pochi).`);
+    if (c.km) r.push(`Km fatti: oggi ${f(c.km.oggi.v)}, ultimi 7 giorni ${f(c.km.g7.v)}${c.km.g7.parz ? " (da quando c'è lo storico)" : ""}, ultimi 30 giorni ${f(c.km.g30.v)}${c.km.g30.parz ? " (da quando c'è lo storico)" : ""}.`);
+    if (c.b50 != null || c.e50 != null) r.push(`Consumi calcolati dall'auto negli ultimi 50 km: benzina ${f(c.b50, 1)} l/100 km, elettrico ${f(c.e50, 1)} kWh/100 km.`);
+    if (c.bS != null || c.eS != null) r.push(`Consumi da sempre: benzina ${f(c.bS, 1)} l/100 km, elettrico ${f(c.eS, 1)} kWh/100 km${c.eS != null && c.eS < 0 ? " (negativo: il motore ha caricato la batteria più di quanta energia elettrica si è usata, cioè finora quasi tutto a benzina e mai ricaricata dalla presa)" : ""}.`);
+    if (c.dist.every(x => x != null)) r.push(`Dove è andata l'energia negli ultimi 50 km: guida ${c.dist[0]}%, impianti elettrici ${c.dist[1]}%, clima ${c.dist[2]}%, altro ${c.dist[3]}%.`);
+    if (c.g7) r.push(`Consumo benzina degli ultimi 7 giorni, in l/100 km (0 = giorno senza viaggi): ${c.g7.join(", ")}${c.g7m ? `; media delle altre Atto 2: ${c.g7m.join(", ")}` : ""}.`);
+    if (c.ric) r.push(`Ricariche viste da Home Assistant ${c.ric.dal ? "dal " + this._giorno(c.ric.dal) : ""}: ${c.ric.n}${c.ric.n ? `, in tutto +${f(c.ric.pct)}% di batteria` : ""}.`);
+    r.push(`Adesso: ${d.carica ? "in carica" : "non in carica"}, spina ${d.spina ? "attaccata" : d.spina === false ? "staccata" : "non si sa"}.`);
+    if (d.gomme.some(g => g.v != null)) r.push(`Pressione gomme (bar): ${d.gomme.map(g => g.v == null ? "?" : f(g.v, 1)).join(", ")} (ant. sx, ant. dx, post. sx, post. dx).`);
+    const pz = [];
+    if (c.pk) pz.push(`corrente a casa ${f(c.pk.v, 3)} €/kWh`);
+    if (c.pb) pz.push(`benzina self ${f(c.pb.v, 3)} €/l (media della zona)`);
+    if (c.pc) pz.push(`colonnina ${f(c.pc.v, 3)} €/kWh`);
+    if (pz.length) r.push("Prezzi: " + pz.join(", ") + ".");
+    if (this._cfg.casa) r.push(String(this._cfg.casa));
+    if (c.costoB != null) r.push(`Costo a km a benzina: ${f(c.costoB * 100, 2)} € ogni 100 km (consumo ${c.lt.da}).`);
+    if (c.costoE != null) r.push(`Costo a km in elettrico caricando a casa: circa ${f(c.costoE * 100, 2)} € ogni 100 km (stima: ${f(c.kwh100, 1)} kWh/100 km dal dato dichiarato più ${f(c.perd)}% di perdite di ricarica).`);
+    if (c.costoC != null) r.push(`Costo a km in elettrico alla colonnina: circa ${f(c.costoC * 100, 2)} € ogni 100 km.`);
+    return r.join("\n");
+  }
+
+  async _chiedi(c) {
+    const sc = this._cfg.consigli;
+    if (!sc || (this._ai && this._ai.f === "vai")) return;
+    this._ai = { f: "vai" }; this._update();
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: "script", service: sc.replace(/^script\./, ""),
+        service_data: { dati: this._riassunto(c) }, return_response: true });
+      const res = (r && r.response) || {};
+      this._ai = res.errore ? { f: "ko", t: res.errore } : res.cache ? { f: "cache" } : { f: "ok" };
+    } catch (e) {
+      this._ai = { f: "ko", t: "L'AI non ha risposto" + (e && e.message ? " (" + e.message + ")" : "") + "." };
+    }
+    this._firma = ""; this._update();
+  }
+  _testoAI(t) {
+    const righe = String(t).split(/\n+/).map(x => x.trim()).filter(Boolean);
+    const md = x => fhEsc(x).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*/g, "");
+    const li = righe.filter(x => /^[-•*]\s+/.test(x)).map(x => `<li>${md(x.replace(/^[-•*]\s+/, ""))}</li>`);
+    const altro = righe.filter(x => !/^[-•*]\s+/.test(x)).map(x => `<p>${md(x)}</p>`);
+    return altro.join("") + (li.length ? `<ul>${li.join("")}</ul>` : "");
+  }
+
+  _disegna(c) {
+    this._built = true;
+    const d = c.d, f = (x, k) => this._num(x, k), non = this._non();
+    // Pochi dati
+    const pochi = !c.dal || c.giorni < 3;
+    const avviso = pochi ? `<div class="fac-avv"><ha-icon icon="mdi:calendar-clock"></ha-icon><div>Dati ${c.dal ? this._dalTesto(c) : "non ancora arrivati"}: per i km della settimana e del mese e per le ricariche servono alcuni giorni. I consumi qui sotto invece li calcola l'auto da sempre.</div></div>` : "";
+    const kmb = (tit, x) => `<div class="fac-kmb"><small>${tit}</small>${x == null ? `<b>--</b><span>non ancora</span>`
+      : `<b>${f(x.v)}<small>km</small></b><span>${x.parz ? "da quando c'è lo storico" : "&nbsp;"}</span>`}</div>`;
+    const km = `<div class="fau-sez"><h4>Km fatti</h4><div class="fac-km">${kmb("Oggi", c.km && c.km.oggi)}${kmb("7 giorni", c.km && c.km.g7)}${kmb("30 giorni", c.km && c.km.g30)}</div>
+      <div class="fau-nota">Dal contachilometri: ${d.km == null ? "non arriva" : f(d.km) + " km in tutto"}. Si aggiorna ogni mezz'ora.</div></div>`;
+    // Consumi
+    const box = (col, ic, tit, v, u, sotto) => `<div class="fac-c" style="--c:${col}"><div class="tit"><ha-icon icon="${ic}"></ha-icon>${tit}</div>
+      <b>${v == null ? "--" : v}${v == null ? "" : `<small>${u}</small>`}</b><span>${sotto}</span></div>`;
+    const eSempre = c.eS == null ? "da sempre: non arriva" : c.eS < 0 ? "da sempre: la batteria l'ha caricata il motore (mai dalla presa)" : `da sempre ${f(c.eS, 1)} kWh/100 km`;
+    const consumi = `<div class="fac-due">
+        ${box("#ffb020", "mdi:gas-station", "Benzina", c.b50 == null ? null : f(c.b50, 1), "l/100 km", c.b50 == null ? "ultimi 50 km: non arriva" : `ultimi 50 km · da sempre ${c.bS == null ? "--" : f(c.bS, 1)}`)}
+        ${box("#4ade80", "mdi:lightning-bolt", "Elettrico", c.e50 == null ? null : f(c.e50, 1), "kWh/100 km", c.e50 == null ? "ultimi 50 km: non arriva" : `ultimi 50 km · ${eSempre}`)}
+      </div>`;
+    const col = ["#5aa9ff", "#a78bfa", "#22d3ee", "#93a1b0"], nomi = ["Guida", "Impianti elettrici", "Clima", "Altro"];
+    const dist = c.dist.every(x => x != null) ? `<div class="fac-dist" role="img" aria-label="Dove va l'energia">${c.dist.map((x, i) => `<i style="width:${Math.max(0, x)}%;background:${col[i]}"></i>`).join("")}</div>
+      <div class="fac-leg">${c.dist.map((x, i) => `<span style="--q:${col[i]}">${nomi[i]} ${x}%</span>`).join("")}</div>` : "";
+    let g7 = "";
+    if (c.g7 && c.g7.length) {
+      const mx = Math.max(1, ...c.g7, ...(c.g7m || []));
+      g7 = `<div class="fac-g7" role="img" aria-label="Consumo benzina degli ultimi 7 giorni">${c.g7.map((v, i) => {
+        const m = c.g7m && c.g7m[i] != null ? c.g7m[i] : null;
+        return `<div><b>${v > 0 ? f(v, 1) : "–"}</b><span class="bb"><i style="height:${v / mx * 100}%"></i>${m != null ? `<i class="m" style="height:${m / mx * 100}%"></i>` : ""}</span>
+          <span>${i === c.g7.length - 1 ? "ultima" : ""}&nbsp;</span></div>`;
+      }).join("")}</div>
+      <div class="fac-leg"><span style="--q:#ffb020">La tua, l/100 km</span>${c.g7m ? `<span style="--q:rgba(127,140,160,.55)">Media delle altre Atto 2</span>` : ""}<span>– = giornata senza viaggi</span></div>
+      <div class="fau-nota">Le ultime 7 giornate dell'app BYD, la più recente a destra.</div>`;
+    }
+    const sezCons = `<div class="fau-sez"><h4>Consumi · li calcola l'auto</h4>${consumi}${dist ? `<div class="fau-nota">Dove è andata l'energia negli ultimi 50 km:</div>${dist}` : ""}${g7}
+      <div class="fau-nota">${c.consumiOra ? "Letti dall'app BYD " + this._ora(c.consumiOra) + ", dopo ogni viaggio e ogni 6 ore." : "I consumi arrivano dall'app BYD dopo il primo «Leggi dati energia»."}</div></div>`;
+    // Ricariche
+    const r = c.ric;
+    const sezRic = `<div class="fau-sez"><h4>Ricariche</h4><div class="fac-c" style="--c:#4ade80"><div class="tit"><ha-icon icon="mdi:ev-station"></ha-icon>${r && r.dal ? "Dal " + this._giorno(r.dal) : "Ricariche"}</div>
+      ${r == null ? `<b>--</b><span>storico non ancora letto</span>` : r.n === 0 ? `<b>Nessuna</b><span>da quando Home Assistant vede l'auto non è mai stata messa in carica</span>`
+        : `<b>${r.n}<small>${r.n === 1 ? "ricarica" : "ricariche"}</small></b><span>${r.conPct ? `+${f(r.pct)}% di batteria in tutto${parseFloat(this._cfg.batteria_kwh) > 0 ? ` (circa ${f(r.pct / 100 * parseFloat(this._cfg.batteria_kwh), 1)} kWh)` : ""}` : "percentuale caricata: non si sa"}</span>`}
+      </div><div class="fau-nota">Contate dallo stato «In carica» dell'auto; Home Assistant tiene circa 10 giorni di storico.</div></div>`;
+    // Costo a km
+    const riga = (colr, ic, nome, sotto, v, vs) => `<div class="fac-cr" style="--c:${colr}"><ha-icon icon="${ic}"></ha-icon>
+      <div class="n">${nome}<span>${sotto}</span></div><div class="v">${v}<span>${vs}</span></div></div>`;
+    const eur100 = x => x == null ? "--" : fhEur(x * 100);
+    const rB = riga("#ffb020", "mdi:gas-station", "A benzina",
+      c.lt ? `${f(c.lt.v, 1)} l/100 km (${c.lt.da})${c.pb ? ` × ${f(c.pb.v, 3)} €/l` : ""}` : "consumo: non arriva",
+      c.costoB != null ? eur100(c.costoB) : c.pb ? "--" : "metti il prezzo", c.costoB != null ? "ogni 100 km" : c.pb ? "" : "per vedere i costi");
+    const rE = riga("#4ade80", "mdi:home-lightning-bolt", "Elettrico, carica a casa",
+      c.kwh100 ? `circa ${f(c.kwh100, 1)} kWh/100 km dichiarati + ${f(c.perd)}% perdite${c.pk ? ` × ${f(c.pk.v, 2)} €/kWh` : ""}` : "manca il consumo dichiarato (batteria_kwh, km_elettrici)",
+      c.costoE != null ? "~" + eur100(c.costoE) : "metti il prezzo", c.costoE != null ? "ogni 100 km · stima" : "per vedere i costi");
+    const rC = riga("#5aa9ff", "mdi:ev-station", "Elettrico, colonnina",
+      c.pc ? `${f(c.kwh100, 1)} kWh/100 km × ${f(c.pc.v, 2)} €/kWh` : "il prezzo dipende dalla tua tariffa Enel X Way",
+      c.costoC != null ? "~" + eur100(c.costoC) : "metti il prezzo", c.costoC != null ? "ogni 100 km · stima" : "della tua tariffa");
+    const fonte = [];
+    if (c.pk) fonte.push(`Corrente ${f(c.pk.v, 2)} €/kWh${c.pk.ent ? "" : " (il tuo prezzo)"}.`);
+    if (c.pb) {
+      const bi = c.bInfo || {}, nd = bi.n && parseFloat(bi.n.state), del = bi.del && !isNaN(new Date(bi.del.state)) ? new Date(bi.del.state) : null;
+      fonte.push(`Benzina self ${f(c.pb.v, 3)} €/l: ${c.pb.ent ? `media${nd ? ` di ${nd} distributori` : ""} entro 10 km da casa, dati ufficiali Osservaprezzi del Ministero (MIMIT)${del ? `, aggiornati al ${del.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" })}` : ""}${bi.min && isFinite(parseFloat(bi.min.state)) ? `; il più basso ${f(parseFloat(bi.min.state), 3)} €/l` : ""}.` : "il tuo prezzo."}`);
+    }
+    const pos = this._s("posizione");
+    const lat = pos && pos.attributes.latitude, lon = pos && pos.attributes.longitude;
+    const link = lat != null && lon != null ? `<a class="fac-link" href="https://www.google.com/maps/search/colonnine+di+ricarica/@${lat},${lon},14z" target="_blank" rel="noopener"><ha-icon icon="mdi:map-search-outline"></ha-icon>Colonnine vicino all'auto</a>` : "";
+    const sezCosti = `<div class="fau-sez"><h4>Quanto costa ogni 100 km</h4><div class="fac-costi">${rB}${rE}${rC}</div>
+      <div class="fac-fonte">${fonte.join(" ")} La ricarica dalla presa di casa perde un po' di corrente per strada: ${f(c.perd)}% è una stima.</div>${link}</div>`;
+    // Consigli
+    let ai = "";
+    if (this._cfg.consigli) {
+      const vai = this._ai && this._ai.f === "vai";
+      const recente = c.cons && (Date.now() - new Date(c.cons.ora).getTime()) < 55 * 60000;
+      const dopo = c.cons ? new Date(new Date(c.cons.ora).getTime() + 55 * 60000).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : "";
+      const stato = vai ? "Ci penso…" : recente ? `Nuovi consigli dopo le ${dopo}` : c.cons ? "Consigli nuovi" : "Consigli";
+      ai = `<div class="fau-sez"><h4>Consigli</h4><div class="fac-ai">
+        <button class="fac-aib" data-ai ${vai || recente ? "disabled" : ""}><ha-icon icon="${vai ? "mdi:timer-sand" : "mdi:lightbulb-on-outline"}"></ha-icon>${stato}</button>
+        ${this._ai && this._ai.f === "ko" ? `<p class="ko">${fhEsc(this._ai.t)}</p>` : ""}
+        ${c.cons ? this._testoAI(c.cons.testo) + `<div class="ora">Consigli dell'AI ${this._ora(c.cons.ora)}, sui dati di quel momento. Controlla sempre col manuale dell'auto.</div>`
+          : `<p>Tocca il tasto: l'AI guarda i numeri qui sopra e ti dice come ricaricare e come consumare meno. Non riceve la posizione dell'auto.</p>`}
+      </div></div>`;
+    }
+    this.innerHTML = `<style>${FAU_CSS}${FAC_CSS}</style>
+      <div class="fau fac" data-tono="blu">
+        <div class="fau-testa"><div><div class="fau-nome">Consumi e viaggi</div>
+          <div class="fau-agg">${c.dal ? "Storico " + this._dalTesto(c) : "Storico non ancora disponibile"}</div></div></div>
+        ${avviso}
+        <div class="fac-corpo"><div class="fau-basso" style="display:flex;flex-direction:column;gap:16px">${km}${sezCons}${sezRic}</div>
+          <div class="fau-basso" style="display:flex;flex-direction:column;gap:16px">${sezCosti}${ai}</div></div>
+      </div>`;
+    const b = this.querySelector("[data-ai]");
+    if (b) b.addEventListener("click", () => { fhVibra(8); this._chiedi(c); });
+  }
+}
+customElements.define("faber-auto-consumi", FaberAutoConsumi);
 
 // ===========================================================================
 // FABER MAPPA — dov'è l'auto, con Mappa / Satellite (27/12/26; 3D tolto il 27/12 sera:
@@ -23224,6 +23615,7 @@ customElements.define("faber-spesa", FaberSpesa);
 window.customCards = window.customCards || [];
 const existingCards = window.customCards.map(x => x.type);
 if (!existingCards.includes("faber-auto")) window.customCards.push({ type: "faber-auto", name: "Faber Auto", description: "L'auto di casa (BYD): batteria, benzina, autonomia, ricarica, porte, gomme. Solo da guardare.", preview: false });
+if (!existingCards.includes("faber-auto-consumi")) window.customCards.push({ type: "faber-auto-consumi", name: "Faber Auto Consumi", description: "Km fatti, consumi, ricariche, costo a km e consigli dell'AI per l'auto BYD.", preview: false });
 if (!existingCards.includes("faber-mappa")) window.customCards.push({ type: "faber-mappa", name: "Faber Mappa", description: "Dov'è l'auto: mappa, satellite e 3D (MapLibre, tessere gratuite). Se non si carica, la mappa di HA.", preview: false });
 if (!existingCards.includes("faber-cancello")) {
   window.customCards.push({
