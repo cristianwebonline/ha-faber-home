@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.190.0";
+const FH_VERSION = "0.191.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21332,7 +21332,116 @@ const FAU_CHIAVI = {
   // Temperature: compaiono solo quando arriva un numero vero (spesso il cloud le manda vuote).
   t_abitacolo: ["sensor", "temp_in_car", "_temperatura_abitacolo"],
   t_esterna: ["sensor", "temp_out_car", "_temperatura_esterna"],
+  // Comandi (27/12/26): esistono solo col PIN di controllo nell'integrazione e le entita attivate.
+  serratura: ["lock", "lock", "_serratura"],
+  fin_chiudi: ["button", "close_windows", "_chiudi_finestrini"],
+  fin_apri: ["button", "open_windows", "_open_windows"],
+  clima: ["climate", "climate", "_climatizzazione"],
 };
+
+// --- Comandi dell'auto e mappa grande (27/12/26) --------------------------
+// Conferma e mappa grande stanno sul <body> (fuori da card e pannello): niente
+// backdrop-filter/overflow che le intrappolino, e il ridisegno della card non le cancella.
+const FAUG_CSS = `
+.fcx-scrim{position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;
+  padding:18px;box-sizing:border-box;animation:fcxIn .16s ease-out;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+@keyframes fcxIn{from{opacity:0}to{opacity:1}}
+.fcx-box{width:100%;max-width:380px;box-sizing:border-box;padding:22px 18px 16px;border-radius:26px;background:#1c222d;color:#eef3f8;
+  border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 60px rgba(0,0,0,.5);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
+.fcx-ic{width:58px;height:58px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:rgba(90,169,255,.16);color:#5aa9ff}
+.fcx-box.peri .fcx-ic{background:rgba(255,138,61,.18);color:#ff8a3d}
+.fcx-ic ha-icon{--mdc-icon-size:32px}
+.fcx-tit{font-size:21px;font-weight:900;letter-spacing:-.02em;line-height:1.2}
+.fcx-txt{font-size:14px;font-weight:600;line-height:1.4;color:rgba(238,243,248,.75)}
+.fcx-avv{display:flex;gap:8px;align-items:flex-start;text-align:left;padding:10px 12px;border-radius:14px;background:rgba(255,176,32,.14);
+  font-size:13px;font-weight:700;line-height:1.35;width:100%;box-sizing:border-box}
+.fcx-avv ha-icon{--mdc-icon-size:19px;color:#ffb020;flex:0 0 auto}
+.fcx-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;width:100%;margin-top:6px}
+.fcx-b{min-height:54px;border-radius:16px;border:0;cursor:pointer;font:inherit;font-size:16px;font-weight:850;color:#eef3f8;background:rgba(255,255,255,.1);
+  -webkit-tap-highlight-color:transparent}
+.fcx-b.si{background:#2f7cf6;color:#fff}
+.fcx-box.peri .fcx-b.si{background:#ff8a3d;color:#1f1000}
+.fmg-scrim{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.66);display:flex;align-items:center;justify-content:center;
+  padding:max(12px,env(safe-area-inset-top)) 10px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;animation:fcxIn .16s ease-out}
+.fmg-box{position:relative;width:100%;max-width:1400px;height:100%;max-height:1000px}
+.fmg-box faber-mappa{display:block;height:100%}
+.fmg-box .fmp{height:100%;display:flex;flex-direction:column;border-radius:22px}
+.fmg-box .fmp-testa{padding-right:70px}
+.fmg-box .fmp-box{flex:1 1 auto;aspect-ratio:auto;min-height:0;max-height:none;height:auto}
+.fmg-box .fmp-scuro{background:#1c1c1e}
+.fmg-box .fmp-scuro .fmp-nome,.fmg-box .fmp-scuro .fmp-modi button{color:#fff}
+.fmg-x{position:absolute;top:6px;right:8px;z-index:6;width:50px;height:50px;border-radius:50%;border:0;cursor:pointer;
+  display:flex;align-items:center;justify-content:center;background:rgba(20,24,32,.88);color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.4);
+  -webkit-tap-highlight-color:transparent}
+.fmg-x ha-icon{--mdc-icon-size:28px}
+`;
+function fauCss() {
+  if (document.getElementById("fau-glob-css")) return;
+  const st = document.createElement("style"); st.id = "fau-glob-css"; st.textContent = FAUG_CSS;
+  document.head.appendChild(st);
+}
+function fauTablet() { try { return new URLSearchParams(location.search).has("tablet"); } catch (e) { return false; } }
+// Finestrella di conferma nello stile di Faber Home: il comando parte SOLO col tasto di conferma.
+function fauConferma(o, fai) {
+  fauCss();
+  document.querySelectorAll(".fcx-scrim").forEach(x => x.remove());
+  const ov = document.createElement("div");
+  ov.className = "fcx-scrim";
+  ov.innerHTML = `<div class="fcx-box${o.pericolo ? " peri" : ""}" role="dialog" aria-modal="true">
+      <div class="fcx-ic"><ha-icon icon="${o.icona || "mdi:car"}"></ha-icon></div>
+      <div class="fcx-tit">${fhEsc(o.titolo)}</div>
+      ${o.testo ? `<div class="fcx-txt">${fhEsc(o.testo)}</div>` : ""}
+      ${o.avviso ? `<div class="fcx-avv"><ha-icon icon="mdi:alert-outline"></ha-icon><span>${fhEsc(o.avviso)}</span></div>` : ""}
+      <div class="fcx-row"><button type="button" class="fcx-b" data-no>Annulla</button>
+        <button type="button" class="fcx-b si" data-si>${fhEsc(o.si || "Conferma")}</button></div></div>`;
+  document.body.appendChild(ov);
+  const via = () => ov.remove();
+  ov.querySelector("[data-no]").onclick = via;
+  ov.querySelector("[data-si]").onclick = () => { via(); fhVibra(12); fai(); };
+  ov.onclick = e => { if (e.target === ov) via(); };
+}
+// Errore di Home Assistant / dell'integrazione detto in italiano.
+function fauErrore(e) {
+  const m = String((e && (e.message || (e.error && e.error.message))) || e || "");
+  if (/didn.t confirm|asleep|offline|timeout/i.test(m)) return "l'auto non ha risposto (forse è addormentata o senza rete). Riprova tra poco.";
+  if (/rejected/i.test(m)) return "l'auto ha rifiutato il comando.";
+  if (/pin|control password/i.test(m)) return "manca il PIN di controllo o è sbagliato (integrazione BYD).";
+  if (/not ready/i.test(m)) return "l'auto non è ancora pronta, riprova.";
+  if (/not found|unknown entity|Unable to find/i.test(m)) return "il comando non c'è in Home Assistant (entità spenta).";
+  return m || "errore sconosciuto.";
+}
+// Mappa grande sopra la pagina: X (o «indietro» del telefono) la chiude e si torna alla card dov'era.
+function fauMappaGrande(card) {
+  const cfg = card._mappaCfg();
+  if (!cfg) return;
+  fauCss();
+  document.querySelectorAll(".fmg-scrim").forEach(x => x.remove());
+  const ov = document.createElement("div");
+  ov.className = "fmg-scrim";
+  ov.setAttribute("data-noswipe", "");
+  ov.innerHTML = `<div class="fmg-box"><button type="button" class="fmg-x" aria-label="Chiudi la mappa"><ha-icon icon="mdi:close"></ha-icon></button></div>`;
+  const m = document.createElement("faber-mappa");
+  m.setConfig(cfg);
+  m.hass = card._hass;
+  ov.querySelector(".fmg-box").appendChild(m);
+  document.body.appendChild(ov);
+  card._mappaAperta = m;
+  let chiusa = false;
+  const via = indietro => {
+    if (chiusa) return;
+    chiusa = true;
+    window.removeEventListener("popstate", pop);
+    document.removeEventListener("keydown", esc);
+    ov.remove();
+    card._mappaAperta = null;
+    if (!indietro && history.state && history.state.fauMappa) history.back();
+  };
+  const pop = () => via(true);
+  const esc = e => { if (e.key === "Escape") via(false); };
+  try { history.pushState(Object.assign({}, history.state || {}, { fauMappa: 1 }), ""); window.addEventListener("popstate", pop); } catch (e) { /* senza indietro */ }
+  document.addEventListener("keydown", esc);
+  ov.querySelector(".fmg-x").onclick = () => { fhVibra(8); via(false); };
+}
 
 // L'auto di fianco, disegnata da noi (crossover compatta, muso a destra).
 // Niente loghi ne immagini prese da altri.
@@ -21472,6 +21581,49 @@ const FAU_CSS = `
   .fau-pianta{width:78px;height:auto;display:block}
   .fau-nota{font-size:11px;font-weight:650;color:var(--fau-mut);line-height:1.35}
   .fau-basso{display:flex;flex-direction:column;gap:14px}
+  .fau-dovebtn{display:inline-flex;align-items:center;gap:6px;margin-top:9px;padding:9px 14px 9px 11px;border-radius:999px;border:0;cursor:pointer;
+    background:var(--fau-c);color:#fff;font:inherit;font-size:13.5px;font-weight:850;min-height:40px;-webkit-tap-highlight-color:transparent}
+  .fh-app.chiaro .fau-dovebtn{background:#1d6fd1}
+  .fau-dovebtn ha-icon{--mdc-icon-size:19px}
+  .fau-box[data-k]{cursor:pointer}
+  .fau-cmd{display:flex;flex-direction:column;gap:8px}
+  .fau-cr{display:flex;flex-direction:column;gap:9px;padding:12px;border-radius:18px;background:var(--fau-box);--b-c:#93a1b0}
+  .fau-cr[data-c="blu"]{--b-c:#5aa9ff}.fau-cr[data-c="arancio"]{--b-c:#ff8a3d}.fau-cr[data-c="verde"]{--b-c:#4ade80}
+  .fh-app.chiaro .fau-cr[data-c="blu"]{--b-c:#1d6fd1}.fh-app.chiaro .fau-cr[data-c="arancio"]{--b-c:#c2410c}.fh-app.chiaro .fau-cr[data-c="verde"]{--b-c:#15803d}
+  .fau-ct{display:flex;align-items:center;gap:10px;min-width:0}
+  .fau-ct>ha-icon{--mdc-icon-size:21px;width:38px;height:38px;border-radius:12px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+    color:var(--b-c);background:color-mix(in srgb,var(--b-c) 16%,transparent)}
+  .fau-ct small{display:block;font-size:10px;font-weight:850;text-transform:uppercase;letter-spacing:.06em;color:var(--fau-mut)}
+  .fau-ct b{display:block;font-size:15px;font-weight:850;line-height:1.2}
+  .fau-ct span{display:block;font-size:11px;font-weight:650;color:var(--fau-mut);line-height:1.3}
+  .fau-cbs{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:8px}
+  .fau-cb{display:flex;align-items:center;justify-content:center;gap:7px;min-height:52px;padding:8px 10px;border-radius:15px;border:0;cursor:pointer;
+    background:#2f7cf6;color:#fff;font:inherit;font-size:15px;font-weight:850;-webkit-tap-highlight-color:transparent;min-width:0}
+  .fau-cb span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fau-cb ha-icon{--mdc-icon-size:21px;flex:0 0 auto}
+  .fau-cb.warn{background:#ff8a3d;color:#1f1000}
+  .fau-cb.neu{background:rgba(127,140,160,.22);color:inherit}
+  .fau-cb[disabled]{opacity:1;cursor:default;background:rgba(127,140,160,.16);color:var(--fau-mut)}
+  .fau-ctemp{display:grid;grid-template-columns:52px minmax(0,1fr) 52px;gap:8px;align-items:center}
+  .fau-ctemp button{min-height:52px;border-radius:15px;border:0;cursor:pointer;background:rgba(127,140,160,.22);color:inherit;font:inherit;
+    font-size:24px;font-weight:800;-webkit-tap-highlight-color:transparent}
+  .fau-ctemp button[disabled]{opacity:.45;cursor:default}
+  .fau-ctemp b{text-align:center;font-size:28px;font-weight:900;letter-spacing:-.02em}
+  .fau-ctemp b small{font-size:13px;font-weight:800;margin-left:2px;opacity:.7}
+  .fau-cr.off .fau-ctemp b{color:var(--fau-mut)}
+  .fau-cpin{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:800;color:var(--fau-mut)}
+  .fau-cpin ha-icon{--mdc-icon-size:17px;color:#ffb020;flex:0 0 auto}
+  .fau-es{display:flex;align-items:center;gap:7px;padding:8px 10px;border-radius:12px;font-size:12.5px;font-weight:800;line-height:1.3;
+    background:rgba(127,140,160,.14)}
+  .fau-es.ok{background:color-mix(in srgb,#4ade80 18%,transparent)}
+  .fau-es.ko{background:rgba(255,92,92,.18);color:#ff8a8a}
+  .fh-app.chiaro .fau-es.ko{color:#c62828}
+  .fau-spin{width:14px;height:14px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;flex:0 0 auto;animation:fauGira .8s linear infinite}
+  @keyframes fauGira{to{transform:rotate(360deg)}}
+  @container (min-width:760px){
+    .fau-cmd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:start}
+    .fau-cmd>h4,.fau-cmd>.fau-nota{grid-column:1 / -1}
+  }
   @container (min-width:760px){
     .fau{padding:22px 22px 20px}
     .fau-alto{grid-template-columns:1.1fr 1fr;align-items:center}
@@ -21515,7 +21667,7 @@ class FaberAuto extends HTMLElement {
   }
   setConfig(c) {
     this._cfg = Object.assign({ name: "", entity: "", compatta: false, pagina: "auto", entita: null,
-      immagine_lato: "", immagine_alto: "", immagine_fronte: "" }, c || {});
+      immagine_lato: "", immagine_alto: "", immagine_fronte: "", comandi: null, mappa: null }, c || {});
     this._built = false;
     this._fotoKo = {};
     if (!this._ascoltaFoto) {
@@ -21537,7 +21689,7 @@ class FaberAuto extends HTMLElement {
     this._firma = "";
   }
   getCardSize() { return this._cfg && this._cfg.compatta ? 2 : 8; }
-  set hass(h) { this._hass = h; this._update(); }
+  set hass(h) { this._hass = h; if (this._mappaAperta) this._mappaAperta.hass = h; this._update(); }
   _nome() { return this._cfg.name || "Auto"; }
   _chiavi() { return FAU_CHIAVI; }
 
@@ -21622,7 +21774,8 @@ class FaberAuto extends HTMLElement {
   _update() {
     const d = this.dati();
     if (!d) return;
-    const firma = JSON.stringify(d) + (this._cfg.compatta ? "c" : "g") + new Date().getDate();
+    if (!this._cfg.compatta) this._esitiAgg();
+    const firma = JSON.stringify(d) + (this._cfg.compatta ? "c" : "g") + new Date().getDate() + (this._cfg.compatta ? "" : this._cmdFirma());
     if (firma === this._firma && this._built) return;
     this._firma = firma;
     if (this._cfg.compatta) this._disegnaTessera(d); else this._disegnaGrande(d);
@@ -21783,12 +21936,208 @@ class FaberAuto extends HTMLElement {
     this.innerHTML = `<style>${FAU_CSS}</style>
       <div class="fau" data-tono="${d.tono}">
         <div class="fau-testa"><div><div class="fau-nome">${fhEsc(this._nome())}</div>
-          <div class="fau-agg">${agg.join(" · ")}</div>${this._tempHTML(d)}</div>${pill}</div>
+          <div class="fau-agg">${agg.join(" · ")}</div>${this._tempHTML(d)}
+          ${this._mappaCfg() ? `<button type="button" class="fau-dovebtn" data-fau-mappa><ha-icon icon="mdi:map-marker-radius"></ha-icon>Dov'è l'auto</button>` : ""}</div>${pill}</div>
         <div class="fau-alto"><div class="fau-scena">${scena}</div>${energia}</div>
+        ${this._cmdHTML(d)}
         <div class="fau-basso"><div class="fau-sez"><h4>Stato</h4>${griglia}</div>${gommeFoto || gomme}</div>
-        <div class="fau-nota">Solo da guardare: i comandi dell'auto restano nell'app BYD.${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}</div>
+        <div class="fau-nota">${this._cmdCfg() ? "Gli altri comandi (luci, clacson, sedili…) restano nell'app BYD." : "Solo da guardare: i comandi dell'auto restano nell'app BYD."}${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}</div>
       </div>`;
-    this.querySelectorAll(".fau-box[data-k]").forEach(b => b.addEventListener("click", () => this._info(b.dataset.k)));
+    this.querySelectorAll(".fau-box[data-k]").forEach(b => b.addEventListener("click", () => {
+      if (b.dataset.k === "posizione" && this._mappaCfg()) { fhVibra(8); fauMappaGrande(this); return; }
+      this._info(b.dataset.k);
+    }));
+    const bm = this.querySelector("[data-fau-mappa]");
+    if (bm) bm.addEventListener("click", () => { fhVibra(8); fauMappaGrande(this); });
+    this._cmdTocchi();
+  }
+
+  // ------------------------------------------------------- mappa grande
+  // Config: mappa: true oppure {zoom, modo, sat_max, immagine, name, entity}; entity di serie = posizione dell'auto.
+  _mappaCfg() {
+    const mp = this._cfg.mappa;
+    if (!mp) return null;
+    const o = mp === true ? {} : mp;
+    const entity = o.entity || this._ent().posizione;
+    if (!entity) return null;
+    const app = this.closest(".fh-app");
+    const scuro = app ? !app.classList.contains("chiaro") : false;
+    const c = Object.assign({ name: "Dov'è l'auto", zoom: 16, modo: "mappa" }, o, { entity, theme_mode: scuro ? "dark" : "light" });
+    delete c.fh_tema;
+    return c;
+  }
+
+  // ------------------------------------------------------- comandi
+  // Config comandi: true oppure {serratura, finestrini, finestrini_apri, clima (entity_id, di serie trovati
+  // nel dispositivo), apri_su_tablet (false), finestrini_apri_su_tablet (false), clima_su_tablet (true),
+  // clima_durata (minuti, quella scelta nell'integrazione: di serie 10)}.
+  // Ogni comando chiede conferma; sul tablet a muro (?tablet=) niente «Apri».
+  _cmdCfg() {
+    const c = this._cfg.comandi;
+    if (!c) return null;
+    return Object.assign({ apri_su_tablet: false, finestrini_apri_su_tablet: false, clima_su_tablet: true, clima_durata: 10 }, c === true ? {} : c);
+  }
+  _cmdE() {
+    const c = this._cmdCfg(), m = this._ent(), h = this._hass;
+    const ids = { serratura: c.serratura || m.serratura, fin: c.finestrini || m.fin_chiudi, finApri: c.finestrini_apri || m.fin_apri, clima: c.clima || m.clima };
+    const st = {};
+    Object.keys(ids).forEach(k => { const x = ids[k] && h.states[ids[k]]; st[k] = x && x.state !== "unavailable" ? x : null; });
+    return { ids, st };
+  }
+  _cmdFirma() {
+    if (!this._cmdCfg() || !this._hass) return "";
+    const { st } = this._cmdE();
+    return JSON.stringify([Object.keys(st).map(k => st[k] ? [st[k].state, st[k].attributes.temperature, st[k].last_changed] : 0), this._es || {}, this._tBozza]);
+  }
+  _ridisegna() { this._firma = ""; this._update(); }
+  _esitiAgg() {
+    const es = this._es;
+    if (!es || !this._hass || !this._cfg.comandi) return;
+    Object.keys(es).forEach(k => {
+      const e = es[k];
+      if (e.f !== "aspetta") return;
+      let fatto = false;
+      try { fatto = e.att(); } catch (x) { fatto = false; }
+      if (fatto) this._esOk(k, e.okT);
+      else if (Date.now() > e.scad) { es[k] = { f: "ko", t: "L'auto ha preso il comando ma in 2 minuti non ha confermato: guarda l'app BYD." }; this._esVia(k, 60000); }
+    });
+  }
+  _esOk(k, t) {
+    const ora = new Date().toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+    this._es[k] = { f: "ok", t: t + " ✓ alle " + ora };
+    this._esVia(k, 90000);
+  }
+  _esVia(k, ms) {
+    this._esT = this._esT || {};
+    clearTimeout(this._esT[k]);
+    const e = this._es[k];
+    this._esT[k] = setTimeout(() => { if (this._es && this._es[k] === e) { delete this._es[k]; this._ridisegna(); } }, ms);
+  }
+  async _manda(k, chiamate, att, okT) {
+    this._es = this._es || {};
+    clearTimeout(this._esT && this._esT[k]);
+    this._es[k] = { f: "vai", t: "Mando il comando all'auto…" };
+    this._ridisegna();
+    try {
+      for (const [dom, srv, dati] of chiamate) await this._hass.callService(dom, srv, dati);
+    } catch (e) {
+      this._es[k] = { f: "ko", t: "Non riuscito: " + fauErrore(e) };
+      this._ridisegna(); this._esVia(k, 30000);
+      return;
+    }
+    let gia = false;
+    try { gia = att(); } catch (x) { gia = false; }
+    if (gia) { this._esOk(k, okT); this._ridisegna(); return; }
+    this._es[k] = { f: "aspetta", t: "Comando preso: aspetto la conferma dall'auto…", att, okT, scad: Date.now() + 120000 };
+    this._ridisegna();
+    setTimeout(() => this._ridisegna(), 121000);
+  }
+  _cmdHTML(d) {
+    const c = this._cmdCfg();
+    if (!c || !this._hass) return "";
+    const { st } = this._cmdE(), tab = fauTablet(), es = this._es || {};
+    const occ = k => es[k] && (es[k].f === "vai" || es[k].f === "aspetta");
+    const esito = k => es[k] ? `<div class="fau-es ${es[k].f}">${occ(k) ? `<span class="fau-spin"></span>` : ""}${fhEsc(es[k].t)}</div>` : "";
+    const pin = `<div class="fau-cpin"><ha-icon icon="mdi:key-alert-outline"></ha-icon>Serve il PIN nell'integrazione BYD</div>`;
+    const btn = (a, ic, t, tono, dis) => `<button type="button" class="fau-cb ${tono || ""}" data-cmd="${a}"${dis ? " disabled" : ""}><ha-icon icon="${ic}"></ha-icon><span>${t}</span></button>`;
+    // Serratura
+    const L = st.serratura;
+    const lNome = { locked: "Chiusa", unlocked: "Aperta", open: "Aperta", locking: "Si sta chiudendo…", unlocking: "Si sta aprendo…", jammed: "Serratura bloccata" };
+    const lT = L ? (lNome[L.state] || (d.chiusa === true ? "Chiusa" : d.chiusa === false ? "Aperta" : "Stato non arriva")) : "Comandi spenti";
+    const lC = !L ? "grigio" : L.state === "locked" ? "blu" : (L.state === "unlocked" || L.state === "open") ? "arancio" : "grigio";
+    const apri = !tab || c.apri_su_tablet;
+    const rigaL = `<div class="fau-cr${L ? "" : " off"}" data-c="${lC}">
+        <div class="fau-ct"><ha-icon icon="${L && L.state === "unlocked" ? "mdi:lock-open-variant" : "mdi:lock"}"></ha-icon>
+          <div><small>Auto</small><b>${lT}</b></div></div>
+        <div class="fau-cbs">${btn("chiudi", "mdi:lock", "Chiudi", "", !L || occ("serratura"))}${apri ? btn("apri", "mdi:lock-open-variant", "Apri", "warn", !L || occ("serratura")) : ""}</div>
+        ${L ? "" : pin}${esito("serratura")}</div>`;
+    // Finestrini
+    const F = st.fin, Fa = st.finApri;
+    const fT = d.fin == null ? "Stato non arriva" : d.fin ? "Un finestrino aperto" : "Finestrini chiusi";
+    const apriF = Fa && (!tab || c.finestrini_apri_su_tablet);
+    const rigaF = `<div class="fau-cr${F ? "" : " off"}" data-c="${!F ? "grigio" : d.fin ? "arancio" : "blu"}">
+        <div class="fau-ct"><ha-icon icon="${d.fin ? "mdi:window-open-variant" : "mdi:window-closed-variant"}"></ha-icon>
+          <div><small>Finestrini</small><b>${F ? fT : "Comandi spenti"}</b>${F && !Fa ? `<span>Da qui si possono solo chiudere</span>` : ""}</div></div>
+        <div class="fau-cbs">${btn("fchiudi", "mdi:window-closed-variant", "Chiudi finestrini", "", !F || occ("fin"))}${apriF ? btn("fapri", "mdi:window-open-variant", "Apri", "warn", occ("fin")) : ""}</div>
+        ${F ? "" : pin}${esito("fin")}</div>`;
+    // Clima
+    let rigaC = "";
+    if (!tab || c.clima_su_tablet) {
+      const C = st.clima, a = (C && C.attributes) || {};
+      const acceso = !!C && C.state !== "off" && C.state !== "unknown";
+      const tMin = isFinite(a.min_temp) ? a.min_temp : 17, tMax = isFinite(a.max_temp) ? a.max_temp : 33;
+      const tAuto = isFinite(a.temperature) ? Number(a.temperature) : 21;
+      const t = this._tBozza != null ? this._tBozza : tAuto;
+      const dur = Number(c.clima_durata) || 10;
+      let sotto = `Si spegne da solo dopo ${dur} min`;
+      if (acceso && C.last_changed) {
+        const da = new Date(C.last_changed), fine = new Date(da.getTime() + dur * 60000);
+        const hh = x => x.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+        sotto = fine > new Date() ? `Acceso dalle ${hh(da)} · si spegne verso le ${hh(fine)}` : `Acceso dalle ${hh(da)}`;
+      }
+      const cT = !C ? "Comandi spenti" : C.state === "unknown" ? "Stato non arriva" : acceso ? `Acceso · ${fhEsc(String(tAuto).replace(".", ","))}°` : "Spento";
+      const fT2 = (x) => String(x).replace(".", ",");
+      const tasti = !C ? btn("caccendi", "mdi:power", "Accendi clima", "", true)
+        : acceso ? (this._tBozza != null && this._tBozza !== tAuto ? btn("cporta", "mdi:thermometer", `Porta a ${fT2(t)}°`, "", occ("clima")) : "") + btn("cspegni", "mdi:power", "Spegni clima", "neu", occ("clima"))
+        : btn("caccendi", "mdi:power", "Accendi clima", "", occ("clima"));
+      rigaC = `<div class="fau-cr${C ? "" : " off"}" data-c="${!C ? "grigio" : acceso ? "verde" : "blu"}">
+          <div class="fau-ct"><ha-icon icon="mdi:air-conditioner"></ha-icon>
+            <div><small>Clima</small><b>${cT}</b>${C ? `<span>${fhEsc(sotto)}</span>` : ""}</div></div>
+          <div class="fau-ctemp"><button type="button" data-cmd="tmeno"${!C || t <= tMin ? " disabled" : ""} aria-label="Meno caldo">−</button>
+            <b>${fT2(t)}<small>°C</small></b>
+            <button type="button" data-cmd="tpiu"${!C || t >= tMax ? " disabled" : ""} aria-label="Più caldo">+</button></div>
+          <div class="fau-cbs">${tasti}</div>
+          ${C ? "" : pin}${esito("clima")}</div>`;
+    }
+    const nota = (L && apri) ? `<div class="fau-nota">Ogni comando chiede conferma. Se apri l'auto e nessuno apre una porta entro 30 secondi, si richiude da sola.</div>`
+      : `<div class="fau-nota">Ogni comando chiede conferma.${tab && !c.apri_su_tablet ? " Dal tablet a muro l'auto non si apre: solo dal telefono." : ""}</div>`;
+    return `<div class="fau-sez fau-cmd"><h4>Comandi</h4>${rigaL}${rigaF}${rigaC}${nota}</div>`;
+  }
+  _cmdTocchi() {
+    if (!this._cmdCfg()) return;
+    const { ids, st } = this._cmdE();
+    const c = this._cmdCfg();
+    this.querySelectorAll("[data-cmd]").forEach(b => b.addEventListener("click", () => {
+      if (b.disabled) return;
+      const a = b.dataset.cmd, h = () => this._hass;
+      const sOra = k => h().states[ids[k]];
+      const C = st.clima, at = (C && C.attributes) || {};
+      const tMin = isFinite(at.min_temp) ? at.min_temp : 17, tMax = isFinite(at.max_temp) ? at.max_temp : 33;
+      const tAuto = isFinite(at.temperature) ? Number(at.temperature) : 21;
+      const t = this._tBozza != null ? this._tBozza : tAuto;
+      const dur = Number(c.clima_durata) || 10;
+      const finChiusi = () => { const id = this._ent().finestrini, x = id && h().states[id]; return !!x && x.state === "off"; };
+      const finAperti = () => { const id = this._ent().finestrini, x = id && h().states[id]; return !!x && x.state === "on"; };
+      fhVibra(8);
+      if (a === "tmeno" || a === "tpiu") {
+        const n = Math.max(tMin, Math.min(tMax, t + (a === "tpiu" ? 1 : -1)));
+        this._tBozza = n === tAuto && !(C && C.state !== "off") ? null : n;
+        this._ridisegna();
+        return;
+      }
+      if (a === "chiudi") fauConferma({ titolo: "Chiudere l'auto?", testo: "Chiude tutte le porte dell'auto.", icona: "mdi:lock", si: "Chiudi" },
+        () => this._manda("serratura", [["lock", "lock", { entity_id: ids.serratura }]], () => (sOra("serratura") || {}).state === "locked", "Auto chiusa"));
+      else if (a === "apri") fauConferma({ titolo: "Aprire l'auto?", testo: "Sblocca le porte dell'auto.", icona: "mdi:lock-open-variant", pericolo: true, si: "Apri",
+        avviso: "Se nessuno apre una porta entro 30 secondi, l'auto si richiude da sola." },
+        () => this._manda("serratura", [["lock", "unlock", { entity_id: ids.serratura }]], () => (sOra("serratura") || {}).state === "unlocked", "Auto aperta"));
+      else if (a === "fchiudi") fauConferma({ titolo: "Chiudere i finestrini?", icona: "mdi:window-closed-variant", si: "Chiudi",
+        avviso: "Controlla che nessuno abbia le mani fuori dal finestrino." },
+        () => this._manda("fin", [["button", "press", { entity_id: ids.fin }]], finChiusi, "Finestrini chiusi"));
+      else if (a === "fapri") fauConferma({ titolo: "Aprire i finestrini?", icona: "mdi:window-open-variant", pericolo: true, si: "Apri",
+        avviso: "Con la pioggia entra l'acqua: ricordati di richiuderli." },
+        () => this._manda("fin", [["button", "press", { entity_id: ids.finApri }]], finAperti, "Finestrini aperti"));
+      else if (a === "caccendi") fauConferma({ titolo: `Accendere il clima a ${String(t).replace(".", ",")}°?`, icona: "mdi:air-conditioner", si: "Accendi",
+        testo: `Si spegne da solo dopo ${dur} minuti.` },
+        () => { this._tBozza = null; this._manda("clima", [["climate", "set_temperature", { entity_id: ids.clima, temperature: t }],
+          ["climate", "set_hvac_mode", { entity_id: ids.clima, hvac_mode: "heat_cool" }]],
+          () => { const x = sOra("clima"); return !!x && x.state !== "off" && x.state !== "unknown"; }, "Clima acceso"); });
+      else if (a === "cspegni") fauConferma({ titolo: "Spegnere il clima dell'auto?", icona: "mdi:air-conditioner", si: "Spegni" },
+        () => { this._tBozza = null; this._manda("clima", [["climate", "set_hvac_mode", { entity_id: ids.clima, hvac_mode: "off" }]],
+          () => (sOra("clima") || {}).state === "off", "Clima spento"); });
+      else if (a === "cporta") fauConferma({ titolo: `Portare il clima a ${String(t).replace(".", ",")}°?`, icona: "mdi:thermometer", si: "Cambia" },
+        () => { this._tBozza = null; this._manda("clima", [["climate", "set_temperature", { entity_id: ids.clima, temperature: t }]],
+          () => Number(((sOra("clima") || {}).attributes || {}).temperature) === t, "Temperatura cambiata"); });
+    }));
   }
 }
 customElements.define("faber-auto", FaberAuto);
