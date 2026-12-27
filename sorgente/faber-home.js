@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.185.1";
+const FH_VERSION = "0.186.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -2789,9 +2789,21 @@ class FaberHome extends HTMLElement {
     app.classList.toggle("desk", f === "desk");
     app.classList.toggle("vetro", (this._cfg.appearance || {}).cardStyle === "vetro");
     app.classList.toggle("chiaro", !this._isDark());
+    this._temaMappe();
     this._applicaVetroVars();
     this._misuraNav();
     this._misuraQuadre();
+  }
+
+  // Le card con fh_tema cambiano theme_mode quando Faber Home passa giorno/notte.
+  _temaMappe() {
+    const m = this._isDark() ? "dark" : "light";
+    this.querySelectorAll("[data-fh-tema]").forEach(el => {
+      const c = el._fhTemaCfg;
+      if (!c || c.theme_mode === m || typeof el.setConfig !== "function") return;
+      el._fhTemaCfg = Object.assign({}, c, { theme_mode: m });
+      try { el.setConfig(el._fhTemaCfg); } catch (e) { /* resta com'era */ }
+    });
   }
 
   _applicaVetroVars() {
@@ -6459,6 +6471,11 @@ class FaberHome extends HTMLElement {
     delete pulita.fh_popup;
     delete pulita.fh_se;
     delete pulita.fh_se_disp;
+    // fh_tema: true (card «map» e simili con theme_mode): la mappa segue il
+    // giorno/notte di Faber Home, non il tema di HA (di giorno era scura).
+    const tema = !!pulita.fh_tema;
+    delete pulita.fh_tema;
+    if (tema) pulita.theme_mode = this._isDark() ? "dark" : "light";
     try {
       if (helpers && helpers.createCardElement) el = helpers.createCardElement(pulita);
       else if (pulita.type && pulita.type.startsWith("custom:")) {
@@ -6475,6 +6492,7 @@ class FaberHome extends HTMLElement {
       return ph;
     }
     if (this._hass) el.hass = this._hass;
+    if (tema) { el._fhTemaCfg = pulita; el.setAttribute("data-fh-tema", ""); }
     const wrap = document.createElement("div");
     wrap.className = "fh-cardwrap";
     wrap.appendChild(el);
@@ -21271,6 +21289,13 @@ function fauLato(cls, carica) {
   </svg>`;
 }
 
+// Foto dell'auto (opzioni immagine_lato / immagine_alto / immagine_fronte).
+// Le foto NON stanno nel codice pubblico: le mette ognuno nella sua HA, di
+// solito in /config/www/... (= /local/...). Se manca o non carica, resta il disegno.
+function fauFoto(src, cls, riserva) {
+  return `<img class="fau-foto ${cls}" src="${fhEsc(src)}" alt="" draggable="false" data-riserva="${riserva}">`;
+}
+
 // L'auto vista dall'alto, muso in alto, per le gomme.
 function fauPianta() {
   return `<svg class="fau-pianta" viewBox="0 0 120 220" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -21369,6 +21394,31 @@ const FAU_CSS = `
   }
   @container (min-width:1100px){ .fau-grid{grid-template-columns:repeat(3,minmax(0,1fr))} }
   .fht .fau-mini{width:64px;height:auto;display:block;margin:-4px 0 -6px -4px}
+  .fht img.fau-mini{width:84px;margin:-2px 0 -4px -6px;filter:drop-shadow(0 3px 4px rgba(0,0,0,.35))}
+  .fau-foto{user-select:none;-webkit-user-drag:none;pointer-events:none}
+  .fau-scena{position:relative}
+  img.fau-lato{width:100%;max-width:440px;max-height:250px;object-fit:contain;
+    filter:drop-shadow(0 14px 14px rgba(0,0,0,.45))}
+  .fh-app.chiaro img.fau-lato{filter:drop-shadow(0 14px 14px rgba(20,26,40,.28))}
+  .fau-scena .fau-lampo-f{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:38px;height:38px;border-radius:50%;
+    background:#4ade80;color:#0b2a16;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 6px rgba(74,222,128,.25);
+    animation:fauLampo 1.8s ease-in-out infinite}
+  .fau-scena .fau-lampo-f ha-icon{--mdc-icon-size:24px}
+  @media (prefers-reduced-motion:reduce){.fau-scena .fau-lampo-f{animation:none}}
+  /* Gomme con la foto dall'alto: ogni pressione all'altezza della sua ruota. */
+  .fau-gomme.foto{grid-template-rows:auto var(--fau-ph,230px);row-gap:6px}
+  .fau-gomme.foto .fau-gh{grid-column:1;grid-row:1;margin:0;font-size:10px;font-weight:900;letter-spacing:.07em;text-transform:uppercase;color:var(--fau-mut)}
+  .fau-gomme.foto .fau-gh.dx{grid-column:3;text-align:right}
+  .fau-gomme.foto .fau-gcol{position:relative;display:block;grid-column:1;grid-row:2}
+  .fau-gomme.foto .fau-gcol.dx{grid-column:3}
+  .fau-gomme.foto .fau-gcol .fau-g{position:absolute;top:var(--y);transform:translateY(-50%);left:0}
+  .fau-gomme.foto .fau-gcol.dx .fau-g{left:auto;right:0;align-items:flex-end}
+  .fau-gomme.foto .fau-gcol .fau-g::after{content:"";position:absolute;top:50%;width:10px;height:1.5px;background:currentColor;opacity:.35}
+  .fau-gomme.foto .fau-gcol:not(.dx) .fau-g::after{right:-11px}
+  .fau-gomme.foto .fau-gcol.dx .fau-g::after{left:-11px}
+  img.fau-pianta{width:auto;height:var(--fau-ph,230px);max-width:none;grid-column:2;grid-row:1 / span 2;align-self:end;justify-self:center;
+    filter:drop-shadow(0 6px 8px rgba(0,0,0,.4))}
+  .fh-app.chiaro img.fau-pianta{filter:drop-shadow(0 6px 8px rgba(20,26,40,.22))}
 `;
 
 class FaberAuto extends HTMLElement {
@@ -21378,8 +21428,25 @@ class FaberAuto extends HTMLElement {
     return { type: "custom:faber-auto", name: "Auto", entity: e };
   }
   setConfig(c) {
-    this._cfg = Object.assign({ name: "", entity: "", compatta: false, pagina: "auto", entita: null }, c || {});
+    this._cfg = Object.assign({ name: "", entity: "", compatta: false, pagina: "auto", entita: null,
+      immagine_lato: "", immagine_alto: "", immagine_fronte: "" }, c || {});
     this._built = false;
+    this._fotoKo = {};
+    if (!this._ascoltaFoto) {
+      this._ascoltaFoto = true;
+      // Foto che non carica (file tolto, nome sbagliato): al suo posto il disegno, e non si riprova più.
+      this.addEventListener("error", e => {
+        const im = e.target;
+        if (!im || !im.classList || !im.classList.contains("fau-foto")) return;
+        this._fotoKo[im.getAttribute("src")] = true;
+        const r = im.dataset.riserva, carica = !!this.querySelector(".fau-lampo-f");
+        const t = document.createElement("template");
+        t.innerHTML = r === "pianta" ? fauPianta() : fauLato(r, r === "fau-lato" && carica);
+        const lampo = r === "fau-lato" ? this.querySelector(".fau-lampo-f") : null;
+        if (lampo) lampo.remove();
+        im.replaceWith(t.content.firstElementChild);
+      }, true);
+    }
     this._mappa = null;
     this._firma = "";
   }
@@ -21472,6 +21539,7 @@ class FaberAuto extends HTMLElement {
   }
 
   _non() { return `<span class="fau-non">non arriva</span>`; }
+  _img(k) { const v = (this._cfg[k] || "").trim(); return v && !this._fotoKo[v] ? v : ""; }
 
   // ------------------------------------------------- tessera per la Casa
   _disegnaTessera(d) {
@@ -21487,7 +21555,13 @@ class FaberAuto extends HTMLElement {
     }
     const card = this.querySelector("[data-card]");
     card.dataset.tono = d.tono;
-    this.querySelector("[data-auto]").innerHTML = fauLato("fau-mini", d.carica === true);
+    const fl = this._img("immagine_lato");
+    const auto = this.querySelector("[data-auto]");
+    const vuole = fl ? "f:" + fl : "d:" + (d.carica === true);
+    if (auto.dataset.v !== vuole) {
+      auto.dataset.v = vuole;
+      auto.innerHTML = fl ? fauFoto(fl, "fau-mini", "fau-mini") : fauLato("fau-mini", d.carica === true);
+    }
     this.querySelector("[data-titolo]").textContent = this._nome();
     this.querySelector("[data-stato]").textContent = d.niente ? "I dati non arrivano"
       : d.aut != null ? this._km(d.aut) + " di autonomia" : "Autonomia: non arriva";
@@ -21591,12 +21665,26 @@ class FaberAuto extends HTMLElement {
           ${fauPianta()}
           <div class="fau-gcol dx"><h5>Destra</h5>${gomma(g.ad, "davanti")}${gomma(g.pd, "dietro")}</div>
         </div><div class="fau-nota">${notaGomme}</div></div>`;
+    // Con la foto dall'alto: le ruote stanno al 19,6% e all'83% dell'altezza
+    // (misurate sulla foto; si cambiano con ruote: [davanti, dietro] in %).
+    const fa = this._img("immagine_alto");
+    const ru = Array.isArray(this._cfg.ruote) && this._cfg.ruote.length === 2 ? this._cfg.ruote : [19.6, 83];
+    const gommeFoto = fa ? `<div class="fau-sez"><h4>Gomme</h4>
+        <div class="fau-gomme foto">
+          <h5 class="fau-gh">Sinistra</h5>${fauFoto(fa, "fau-pianta", "pianta")}<h5 class="fau-gh dx">Destra</h5>
+          <div class="fau-gcol" style="--y:0">${gomma(g.as, "davanti").replace('class="fau-g', `style="--y:${ru[0]}%" class="fau-g`)}${gomma(g.ps, "dietro").replace('class="fau-g', `style="--y:${ru[1]}%" class="fau-g`)}</div>
+          <div class="fau-gcol dx">${gomma(g.ad, "davanti").replace('class="fau-g', `style="--y:${ru[0]}%" class="fau-g`)}${gomma(g.pd, "dietro").replace('class="fau-g', `style="--y:${ru[1]}%" class="fau-g`)}</div>
+        </div><div class="fau-nota">${notaGomme}</div></div>` : "";
+    const fs = this._img("immagine_fronte") || this._img("immagine_lato");
+    const scena = fs ? fauFoto(fs, "fau-lato", "fau-lato")
+      + (d.carica === true ? `<span class="fau-lampo-f"><ha-icon icon="mdi:lightning-bolt"></ha-icon></span>` : "")
+      : fauLato("fau-lato", d.carica === true);
     this.innerHTML = `<style>${FAU_CSS}</style>
       <div class="fau" data-tono="${d.tono}">
         <div class="fau-testa"><div><div class="fau-nome">${fhEsc(this._nome())}</div>
           <div class="fau-agg">${agg.join(" · ")}</div></div>${pill}</div>
-        <div class="fau-alto"><div class="fau-scena">${fauLato("fau-lato", d.carica === true)}</div>${energia}</div>
-        <div class="fau-basso"><div class="fau-sez"><h4>Stato</h4>${griglia}</div>${gomme}</div>
+        <div class="fau-alto"><div class="fau-scena">${scena}</div>${energia}</div>
+        <div class="fau-basso"><div class="fau-sez"><h4>Stato</h4>${griglia}</div>${gommeFoto || gomme}</div>
         <div class="fau-nota">Solo da guardare: i comandi dell'auto restano nell'app BYD.${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}</div>
       </div>`;
     this.querySelectorAll(".fau-box[data-k]").forEach(b => b.addEventListener("click", () => this._info(b.dataset.k)));
