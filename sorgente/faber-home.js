@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.196.0";
+const FH_VERSION = "0.196.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21494,7 +21494,7 @@ function fauPrezzo(o, salva) {
     const s = inp.value.trim().replace(/\s|€/g, "").replace(",", ".");
     const n = s === "" ? 0 : Number(s);
     if (!isFinite(n) || n < 0 || n > max) {
-      err.textContent = `Scrivi un numero fra 0 e ${String(max).replace(".", ",")}, per esempio ${o.esempio || "0,45"}.`;
+      err.textContent = `Scrivi un numero fra 0 e ${String(max).replace(".", ",")}, per esempio ${o.esempio_err || "0,45"}.`;
       inp.focus(); return;
     }
     err.textContent = ""; bSi.disabled = bNo.disabled = true; bSi.textContent = "Salvo…";
@@ -22628,7 +22628,8 @@ class FaberAutoConsumi extends FaberAuto {
       }
     }
     if (c.dal == null && s && s.batP && s.batP.length) c.dal = s.batP[0].t;
-    c.giorni = c.dal ? (ora - c.dal) / 86400000 : 0;
+    // 28/12/26: arrotondato al centesimo di giorno (~15 min): col numero pieno la firma cambiava a ogni aggiornamento e la card si ridisegnava 1-2 volte al secondo
+    c.giorni = c.dal ? Math.round((ora - c.dal) / 864000) / 100 : 0;
     // Ricariche (solo quelle che Home Assistant ha visto: storico di ~10 giorni)
     c.ric = null;
     if (s && s.carP) {
