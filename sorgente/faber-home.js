@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.194.1";
+const FH_VERSION = "0.195.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21337,6 +21337,12 @@ const FAU_CHIAVI = {
   fin_chiudi: ["button", "close_windows", "_chiudi_finestrini"],
   fin_apri: ["button", "open_windows", "_open_windows"],
   clima: ["climate", "climate", "_climatizzazione"],
+  // Scaldini (28/12/26): li accende l'app BYD; qui si leggono soltanto. Entità disattivate di serie dall'integrazione.
+  sed_guida: ["select", "driver_seat_heat", "_riscaldamento_sedile_conducente"],
+  sed_pass: ["select", "passenger_seat_heat", "_riscaldamento_sedile_passeggero"],
+  volante: ["switch", "steering_wheel_heat", "_riscaldamento_volante"],
+  // Tasto «Forza aggiornamento» dell'integrazione: una lettura sola (sveglia l'auto). Il suo stato = ora dell'ultima pressione.
+  forza: ["button", "force_poll", "_forza_aggiornamento"],
 };
 
 // --- Comandi dell'auto e mappa grande (27/12/26) --------------------------
@@ -21388,6 +21394,14 @@ function fauCss() {
   if (document.getElementById("fau-glob-css")) return;
   const st = document.createElement("style"); st.id = "fau-glob-css"; st.textContent = FAUG_CSS;
   document.head.appendChild(st);
+}
+// «Dati di 12 min fa (alle 08:20)»: quanto sono vecchi i dati dell'auto, detto chiaro.
+function fauFa(iso, ora) {
+  const t = Date.parse(iso || "");
+  if (!isFinite(t)) return "Dati dell'auto: ora non arriva";
+  const m = Math.max(0, Math.floor((Date.now() - t) / 60000));
+  const fa = m < 1 ? "di adesso" : m < 60 ? `di ${m} min fa` : m < 1440 ? `di ${Math.floor(m / 60)} h ${m % 60 ? (m % 60) + " min " : ""}fa` : "vecchi";
+  return `Dati dell'auto ${fa} (${ora})`;
 }
 function fauTablet() { try { return new URLSearchParams(location.search).has("tablet"); } catch (e) { return false; } }
 // Finestrella di conferma nello stile di Faber Home: il comando parte SOLO col tasto di conferma.
@@ -21606,6 +21620,20 @@ const FAU_CSS = `
   .fau-testa{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
   .fau-nome{font-size:22px;font-weight:900;letter-spacing:-.02em;line-height:1.1}
   .fau-agg{font-size:11.5px;font-weight:650;color:var(--fau-mut);margin-top:3px;line-height:1.3}
+  .fau-aggr{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:8px}
+  .fau-aggb{display:inline-flex;align-items:center;gap:6px;padding:7px 13px 7px 10px;border-radius:999px;border:0;cursor:pointer;min-height:36px;
+    background:rgba(127,140,160,.22);color:inherit;font:inherit;font-size:13px;font-weight:850;-webkit-tap-highlight-color:transparent}
+  .fau-aggb ha-icon{--mdc-icon-size:18px;color:var(--fau-c)}
+  .fau-aggb[disabled]{cursor:default;color:var(--fau-mut)}
+  .fau-aggb[disabled] ha-icon{color:var(--fau-mut)}
+  .fau-scald{display:flex;flex-wrap:wrap;gap:6px}
+  .fau-scald span{display:inline-flex;align-items:center;gap:4px;padding:4px 9px 4px 6px;border-radius:999px;font-size:11.5px;font-weight:700;
+    background:rgba(127,140,160,.14);color:var(--fau-mut);white-space:nowrap}
+  .fau-scald span ha-icon{--mdc-icon-size:15px}
+  .fau-scald span b{font-weight:850}
+  .fau-scald span.on{background:color-mix(in srgb,#ff8a3d 18%,transparent);color:inherit}
+  .fau-scald span.on ha-icon{color:#ff8a3d}
+  .fh-app.chiaro .fau-scald span.on ha-icon{color:#c2410c}
   .fau-temp{display:inline-flex;align-items:center;gap:5px;margin-top:7px;padding:5px 10px 5px 7px;border-radius:999px;
     background:var(--fau-box);font-size:12px;font-weight:750;line-height:1.2;max-width:100%;box-sizing:border-box}
   .fau-temp ha-icon{--mdc-icon-size:16px;flex:0 0 auto;color:var(--fau-c)}
@@ -21850,6 +21878,9 @@ class FaberAuto extends HTMLElement {
     d.perdita = this._on("perdita") === true;
     // null = non arriva un numero: il riquadro non compare proprio.
     d.tIn = this._n("t_abitacolo"); d.tOut = this._n("t_esterna");
+    const sg = this._s("sed_guida"), sp = this._s("sed_pass");
+    d.sedG = sg ? sg.state : null; d.sedP = sp ? sp.state : null; d.vol = this._on("volante");
+    const fz = this._s("forza"); d.forzaUlt = fz ? fz.state : null;
     d.giudizioGomme = d.gomme.some(g => g.giudizio) || this._on("perdita") != null;
     // Nessun dato principale: Home Assistant non raggiunge l'auto.
     d.niente = d.bat == null && d.aut == null && d.benz == null;
@@ -21948,7 +21979,7 @@ class FaberAuto extends HTMLElement {
       : d.chiusa === false ? `<span class="fau-pill"><ha-icon icon="mdi:lock-open-variant"></ha-icon>Aperta</span>`
       : `<span class="fau-pill"><ha-icon icon="mdi:help-circle-outline"></ha-icon>Serratura: non arriva</span>`;
     const agg = [];
-    agg.push("Dati dell'auto " + (d.agg ? "aggiornati " + this._ora(d.agg) : "· ora dell'ultimo aggiornamento non arriva"));
+    agg.push(d.agg ? `<span data-fau-fa="${fhEsc(d.agg)}">${fhEsc(fauFa(d.agg, this._ora(d.agg)))}</span>` : "Dati dell'auto · ora dell'ultimo aggiornamento non arriva");
     if (d.gpsOra) agg.push("posizione " + this._ora(d.gpsOra));
     // Anello della batteria.
     const R = 40, C = 2 * Math.PI * R, fr = d.bat == null ? 0 : Math.max(0, Math.min(100, d.bat)) / 100;
@@ -22026,11 +22057,12 @@ class FaberAuto extends HTMLElement {
       <div class="fau" data-tono="${d.tono}">
         <div class="fau-testa"><div><div class="fau-nome">${fhEsc(this._nome())}</div>
           <div class="fau-agg">${agg.join(" · ")}</div>${this._tempHTML(d)}
+          ${this._aggHTML(d)}
           ${this._mappaCfg() ? `<button type="button" class="fau-dovebtn" data-fau-mappa><ha-icon icon="mdi:map-marker-radius"></ha-icon>Dov'è l'auto</button>` : ""}</div>${pill}</div>
         <div class="fau-alto"><div class="fau-scena">${scena}</div>${energia}</div>
         ${this._cmdHTML(d)}
         <div class="fau-basso"><div class="fau-sez"><h4>Stato</h4>${griglia}</div>${gommeFoto || gomme}</div>
-        <div class="fau-nota">${this._cmdCfg() ? "Gli altri comandi (luci, clacson, sedili…) restano nell'app BYD." : "Solo da guardare: i comandi dell'auto restano nell'app BYD."}${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}</div>
+        <div class="fau-nota">${this._cmdCfg() ? "Gli altri comandi (luci, clacson, sedili…) restano nell'app BYD. Quello che accendi dall'app BYD qui si vede alla lettura dopo (ogni 30 minuti) o con «Aggiorna adesso»." : "Solo da guardare: i comandi dell'auto restano nell'app BYD."}${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}</div>
       </div>`;
     this.querySelectorAll(".fau-box[data-k]").forEach(b => b.addEventListener("click", () => {
       if (b.dataset.k === "posizione" && this._mappaCfg()) { fhVibra(8); fauMappaGrande(this); return; }
@@ -22039,6 +22071,51 @@ class FaberAuto extends HTMLElement {
     const bm = this.querySelector("[data-fau-mappa]");
     if (bm) bm.addEventListener("click", () => { fhVibra(8); fauMappaGrande(this); });
     this._cmdTocchi();
+    this._aggTocchi();
+    this._faTick();
+  }
+
+  // ------------------------------------------------------- «Aggiorna adesso» (28/12/26)
+  // L'integrazione legge l'auto ogni 30 min e ogni lettura la sveglia: quello che si accende
+  // dall'app BYD qui si vede solo alla lettura dopo. Il tasto ne fa UNA su richiesta, al massimo
+  // una ogni 2 minuti (conta l'ultima pressione da qualunque telefono: è lo stato del tasto in HA)
+  // e solo per chi vede i comandi. Dopo un comando dato da qui l'integrazione rilegge da sola dopo 15 s.
+  _aggAttesa(d) {
+    const t = [d.forzaUlt, d.agg].map(x => Date.parse(x || "")).filter(x => isFinite(x));
+    const ult = t.length ? Math.max(...t) : 0;
+    return Math.max(0, ult + 120000 - Date.now());
+  }
+  _aggHTML(d) {
+    if (!this._cmdCfg() || !this._ent().forza) return "";
+    const es = (this._es || {}).agg;
+    const occ = es && (es.f === "vai" || es.f === "aspetta");
+    const att = this._aggAttesa(d);
+    const t = occ ? "Leggo l'auto…" : att > 0 ? "Aggiorna fra " + Math.max(1, Math.ceil(att / 60000)) + " min" : "Aggiorna adesso";
+    return `<div class="fau-aggr"><button type="button" class="fau-aggb" data-fau-agg${occ || att > 0 ? " disabled" : ""}>${occ ? `<span class="fau-spin"></span>` : `<ha-icon icon="mdi:refresh"></ha-icon>`}<span>${t}</span></button>
+      ${es && !occ ? `<div class="fau-es ${es.f}">${fhEsc(es.t)}</div>` : ""}</div>`;
+  }
+  _aggTocchi() {
+    const b = this.querySelector("[data-fau-agg]");
+    if (!b) return;
+    b.addEventListener("click", () => {
+      if (b.disabled) return;
+      const d = this.dati();
+      if (!d || this._aggAttesa(d) > 0) return;
+      fhVibra(8);
+      const id = this._ent().forza, prima = Date.parse(d.agg || "") || 0;
+      const nuovo = () => { const x = this._s("aggiornato"); const v = x ? Date.parse(x.state) : NaN; return isFinite(v) && v > prima; };
+      this._manda("agg", [["button", "press", { entity_id: id }]], nuovo, "Dati letti dall'auto");
+    });
+  }
+  // «Dati di 12 min fa»: si aggiorna da solo ogni 30 s senza ridisegnare la card.
+  _faTick() {
+    if (this._faT) return;
+    this._faT = setInterval(() => {
+      if (!this.isConnected) { clearInterval(this._faT); this._faT = null; return; }
+      this.querySelectorAll("[data-fau-fa]").forEach(el => { el.textContent = fauFa(el.dataset.fauFa, this._ora(el.dataset.fauFa)); });
+      const b = this.querySelector("[data-fau-agg]"), d = b && this.dati();
+      if (b && d && b.disabled && !((this._es || {}).agg) && this._aggAttesa(d) <= 0) this._ridisegna();
+    }, 30000);
   }
 
   // ------------------------------------------------------- mappa grande
@@ -22102,7 +22179,7 @@ class FaberAuto extends HTMLElement {
       let fatto = false;
       try { fatto = e.att(); } catch (x) { fatto = false; }
       if (fatto) this._esOk(k, e.okT);
-      else if (Date.now() > e.scad) { es[k] = { f: "ko", t: "L'auto ha preso il comando ma in 2 minuti non ha confermato: guarda l'app BYD." }; this._esVia(k, 60000); }
+      else if (Date.now() > e.scad) { es[k] = { f: "ko", t: k === "agg" ? "L'auto non ha risposto in 2 minuti: restano i dati di prima." : "L'auto ha preso il comando ma in 2 minuti non ha confermato: guarda l'app BYD." }; this._esVia(k, 60000); }
     });
   }
   _esOk(k, t) {
@@ -22176,7 +22253,11 @@ class FaberAuto extends HTMLElement {
       if (acceso && C.last_changed) {
         const da = new Date(C.last_changed), fine = new Date(da.getTime() + dur * 60000);
         const hh = x => x.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
-        sotto = fine > new Date() ? `Acceso dalle ${hh(da)} · si spegne verso le ${hh(fine)}` : `Acceso dalle ${hh(da)}`;
+        // Acceso da qui: si sa l'ora. Acceso dall'app BYD o in auto: HA lo vede solo a una lettura,
+        // quindi l'ora vera non si sa (28/12/26).
+        const daQui = this._accesoQui && Math.abs(this._accesoQui - da.getTime()) < 180000;
+        sotto = !daQui ? `Visto acceso alle ${hh(da)} · acceso dall'app o dall'auto`
+          : fine > new Date() ? `Acceso dalle ${hh(da)} · si spegne verso le ${hh(fine)}` : `Acceso dalle ${hh(da)}`;
       }
       const cT = !C ? "Comandi spenti" : C.state === "unknown" ? "Stato non arriva" : acceso ? `Acceso · ${fhEsc(String(tAuto).replace(".", ","))}°` : "Spento";
       const fT2 = (x) => String(x).replace(".", ",");
@@ -22186,6 +22267,7 @@ class FaberAuto extends HTMLElement {
       rigaC = `<div class="fau-cr${C ? "" : " off"}" data-c="${!C ? "grigio" : acceso ? "verde" : "blu"}">
           <div class="fau-ct"><ha-icon icon="mdi:air-conditioner"></ha-icon>
             <div><small>Clima</small><b>${cT}</b>${C ? `<span>${fhEsc(sotto)}</span>` : ""}</div></div>
+          ${this._scaldiniHTML(d)}
           <div class="fau-ctemp"><button type="button" data-cmd="tmeno"${!C || t <= tMin ? " disabled" : ""} aria-label="Meno caldo">−</button>
             <b>${fT2(t)}<small>°C</small></b>
             <button type="button" data-cmd="tpiu"${!C || t >= tMax ? " disabled" : ""} aria-label="Più caldo">+</button></div>
@@ -22195,6 +22277,15 @@ class FaberAuto extends HTMLElement {
     const nota = (L && apri) ? `<div class="fau-nota">Ogni comando chiede conferma. Se apri l'auto e nessuno apre una porta entro 30 secondi, si richiude da sola.</div>`
       : `<div class="fau-nota">Ogni comando chiede conferma.${tab && !c.apri_su_tablet ? " Dal tablet a muro l'auto non si apre: solo dal telefono." : ""}</div>`;
     return `<div class="fau-sez fau-cmd"><h4>Comandi</h4>${rigaL}${rigaF}${rigaC}${nota}</div>`;
+  }
+  // Sedili e volante caldi: solo lettura, piccoli sotto il clima; solo quelli che mandano un valore.
+  _scaldiniHTML(d) {
+    const liv = { off: "spento", low: "basso", high: "alto" };
+    const p = [];
+    const sed = (v, nome) => { if (v != null) p.push(`<span class="${v !== "off" ? "on" : ""}"><ha-icon icon="mdi:car-seat-heater"></ha-icon>${nome} <b>${fhEsc(liv[v] || v)}</b></span>`); };
+    sed(d.sedG, "Sedile guida"); sed(d.sedP, "Passeggero");
+    if (d.vol != null) p.push(`<span class="${d.vol ? "on" : ""}"><ha-icon icon="mdi:steering"></ha-icon>Volante <b>${d.vol ? "acceso" : "spento"}</b></span>`);
+    return p.length ? `<div class="fau-scald">${p.join("")}</div>` : "";
   }
   _cmdTocchi() {
     if (!this._cmdCfg()) return;
@@ -22235,7 +22326,8 @@ class FaberAuto extends HTMLElement {
         testo: `Si spegne da solo dopo ${dur} minuti.` },
         () => { this._tBozza = null; this._manda("clima", [["climate", "set_temperature", { entity_id: ids.clima, temperature: t }],
           ["climate", "set_hvac_mode", { entity_id: ids.clima, hvac_mode: "heat_cool" }]],
-          () => { const x = sOra("clima"); return !!x && x.state !== "off" && x.state !== "unknown"; }, "Clima acceso"); });
+          () => { const x = sOra("clima"); return !!x && x.state !== "off" && x.state !== "unknown"; }, "Clima acceso");
+          this._accesoQui = Date.now(); });
       else if (a === "cspegni") fauConferma({ titolo: "Spegnere il clima dell'auto?", icona: "mdi:air-conditioner", si: "Spegni" },
         () => { this._tBozza = null; this._manda("clima", [["climate", "set_hvac_mode", { entity_id: ids.clima, hvac_mode: "off" }]],
           () => (sOra("clima") || {}).state === "off", "Clima spento"); });
