@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.196.1";
+const FH_VERSION = "0.196.2";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -22469,10 +22469,11 @@ const FAC_CSS = `
   .fac-cr .v span{display:block;font-size:10.5px;font-weight:750;color:var(--fau-mut)}
   .fac-cr + .fac-cr{border-top:1px solid rgba(127,140,160,.16);padding-top:7px}
   button.fac-crb{width:100%;box-sizing:border-box;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;
-    -webkit-tap-highlight-color:transparent;border-radius:10px}
+    -webkit-tap-highlight-color:transparent;border-radius:0}
   button.fac-crb:active{opacity:.6}
   .fac-cr .v .fac-tocca{font-style:normal;font-size:12.5px;font-weight:850;color:#5aa9ff;white-space:normal;display:inline-block;max-width:120px;text-align:right;line-height:1.25}
-  .fh-app.chiaro .fac-cr .v .fac-tocca{color:#1d6fd6}
+  .fac-cr .n .fac-tocca2{font-style:normal;font-weight:800;color:#5aa9ff;white-space:nowrap}
+  .fh-app.chiaro .fac-cr .v .fac-tocca,.fh-app.chiaro .fac-cr .n .fac-tocca2{color:#1d6fd6}
   .fac-fonte{font-size:10.5px;font-weight:650;color:var(--fau-mut);line-height:1.4}
   .fac-link{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:8px 12px;border-radius:999px;border:0;cursor:pointer;
     background:var(--fau-box);color:inherit;font:inherit;font-size:12.5px;font-weight:800;text-decoration:none}
@@ -22897,9 +22898,10 @@ class FaberAutoConsumi extends FaberAuto {
     // 28/12/26: con prezzo_colonnina = input_number la riga si tocca e si scrive il prezzo (chi può, mai dal tablet)
     let rC = riga("#5aa9ff", "mdi:ev-station", "Elettrico, colonnina",
       c.pc ? (c.kwh100 ? `circa ${f(c.kwh100, 1)} kWh/100 km + ${f(c.perd)}% perdite × ${f(c.pc.v, 2)} €/kWh` : `${f(c.pc.v, 2)} €/kWh · manca il consumo dichiarato`)
+        + (c.pcPuo ? ` · <em class="fac-tocca2">tocca per cambiare</em>` : "")
         : "il prezzo dipende dalla tua tariffa Enel X Way",
       c.costoC != null ? "~" + eur100(c.costoC) : c.pc ? "--" : c.pcPuo ? `<em class="fac-tocca">Tocca per mettere il prezzo</em>` : "manca il prezzo",
-      c.costoC != null ? (c.pcPuo ? "ogni 100 km · stima · tocca per cambiare" : "ogni 100 km · stima") : c.pc ? "" : c.pcPuo ? "della tua tariffa" : "");
+      c.costoC != null ? "ogni 100 km · stima" : c.pc ? "" : c.pcPuo ? "della tua tariffa" : "");
     if (c.pcPuo) rC = rC.replace(/^<div class="fac-cr"/, `<button type="button" class="fac-cr fac-crb" data-pcol aria-label="Prezzo della colonnina"`).replace(/<\/div>$/, "</button>");
     const fonte = [];
     if (c.pk) fonte.push(`Corrente ${f(c.pk.v, 2)} €/kWh${c.pk.ent ? "" : " (il tuo prezzo)"}.`);
