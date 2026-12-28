@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.194.0";
+const FH_VERSION = "0.194.1";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21984,11 +21984,13 @@ class FaberAuto extends HTMLElement {
       pf.push(d.fin == null ? "finestrini: non arriva" : d.fin ? "un finestrino aperto" : "finestrini chiusi");
     }
     const mov = d.vel != null && d.vel > 0 ? "in marcia · " + Math.round(d.vel) + " km/h" : d.vel === 0 ? "ferma" : "";
+    // Sentinella solo se il sensore c'e e da un valore (28/12/26: la Atto 2 DM-i non ce l'ha,
+    // il sensore diceva «accesa» per sbaglio ed e stato disattivato).
     const griglia = `<div class="fau-grid">
         ${box(rC, rI, "Ricarica", rT, rS, "in_carica")}
         ${box(d.chiusa === false ? "arancio" : d.chiusa ? "blu" : "grigio", d.chiusa === false ? "mdi:lock-open-variant" : "mdi:car-key", "Serratura", chiusa, "", "bloccata")}
         ${box(d.porte || d.fin ? "arancio" : d.porte === false ? "blu" : "grigio", "mdi:car-door", "Porte e finestrini", pf[0], pf[1] || "", "porte")}
-        ${box(d.sent ? "blu" : "grigio", "mdi:shield-car", "Sentinella", d.sent == null ? non : d.sent ? "Accesa" : "Spenta", "", "sentinella")}
+        ${d.sent == null ? "" : box(d.sent ? "blu" : "grigio", "mdi:shield-car", "Sentinella", d.sent ? "Accesa" : "Spenta", "", "sentinella")}
         ${box("blu", "mdi:counter", "Chilometri", d.km == null ? non : this._km(d.km), mov, "km")}
         ${box(d.pos === "A casa" ? "verde" : "blu", "mdi:map-marker", "Dove", d.pos || non, d.gpsOra ? "posizione " + this._ora(d.gpsOra) : "", "posizione")}
         ${box(d.online ? "verde" : "grigio", "mdi:cloud-outline", "Collegamento", d.online == null ? non : d.online ? "In linea" : "Non in linea", "col servizio BYD", "online")}
