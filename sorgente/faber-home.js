@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.195.0";
+const FH_VERSION = "0.196.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21376,6 +21376,15 @@ const FAUG_CSS = `
 .fcx-imp.ko{background:rgba(255,80,80,.15)}
 .fcx-imp.ko ha-icon{color:#ff6b6b}
 .fcx-reg{border:0;background:none;color:#5aa9ff;font:inherit;font-size:13px;font-weight:800;text-decoration:underline;cursor:pointer;padding:4px}
+.fcx-campo{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;margin-top:4px;padding:6px 14px;border-radius:16px;
+  background:rgba(255,255,255,.08);border:1.5px solid rgba(255,255,255,.16)}
+.fcx-campo:focus-within{border-color:#5aa9ff}
+.fcx-campo input{flex:1 1 auto;min-width:0;width:100%;box-sizing:border-box;border:0;outline:0;background:transparent;color:#eef3f8;
+  font:inherit;font-size:26px;font-weight:850;letter-spacing:-.01em;padding:8px 0;text-align:right}
+.fcx-campo input::placeholder{color:rgba(238,243,248,.35);font-weight:700}
+.fcx-campo span{flex:0 0 auto;font-size:16px;font-weight:800;color:rgba(238,243,248,.7)}
+.fcx-err{font-size:13px;font-weight:750;color:#ff7a7a;min-height:0}
+.fcx-err:empty{display:none}
 .fmg-scrim{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.66);display:flex;align-items:center;justify-content:center;
   padding:max(12px,env(safe-area-inset-top)) 10px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;animation:fcxIn .16s ease-out}
 .fmg-box{position:relative;width:100%;max-width:1400px;height:100%;max-height:1000px}
@@ -21455,6 +21464,51 @@ function fauConferma(o, fai) {
   bSi.onclick = () => { if (puo === false) { via(); fhVibra(12); fai(); } else if (puo) prova(false); };
 }
 const fauConfermaG = (o, fai) => fauConferma(o, fai);
+// Finestrella per scrivere un prezzo (28/12/26, colonnina). Sul <body> come la conferma: il ridisegno
+// della card non la tocca e la tastiera resta aperta. Campo di testo con tastiera decimale: accetta
+// la virgola. Vuoto = togli il prezzo (0). salva(valore) deve dare una Promise; se fallisce l'errore
+// resta scritto nella finestrella.
+function fauPrezzo(o, salva) {
+  fauCss();
+  document.querySelectorAll(".fcx-scrim").forEach(x => x.remove());
+  const ov = document.createElement("div");
+  ov.className = "fcx-scrim";
+  const val = o.valore > 0 ? String(o.valore.toFixed(2)).replace(".", ",") : "";
+  ov.innerHTML = `<div class="fcx-box" role="dialog" aria-modal="true">
+      <div class="fcx-ic"><ha-icon icon="${o.icona || "mdi:ev-station"}"></ha-icon></div>
+      <div class="fcx-tit">${fhEsc(o.titolo)}</div>
+      ${o.testo ? `<div class="fcx-txt">${fhEsc(o.testo)}</div>` : ""}
+      <label class="fcx-campo"><input type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off"
+        placeholder="${fhEsc(o.esempio || "")}" value="${fhEsc(val)}" aria-label="${fhEsc(o.titolo)}"><span>${fhEsc(o.unita || "")}</span></label>
+      <div class="fcx-err"></div>
+      <div class="fcx-row"><button type="button" class="fcx-b" data-no>Annulla</button>
+        <button type="button" class="fcx-b si" data-si>Salva</button></div></div>`;
+  document.body.appendChild(ov);
+  const inp = ov.querySelector("input"), err = ov.querySelector(".fcx-err");
+  const bNo = ov.querySelector("[data-no]"), bSi = ov.querySelector("[data-si]");
+  const via = () => ov.remove();
+  bNo.onclick = via;
+  ov.onclick = e => { if (e.target === ov) via(); };
+  const max = o.max != null ? o.max : 1.5;
+  const vai = async () => {
+    const s = inp.value.trim().replace(/\s|€/g, "").replace(",", ".");
+    const n = s === "" ? 0 : Number(s);
+    if (!isFinite(n) || n < 0 || n > max) {
+      err.textContent = `Scrivi un numero fra 0 e ${String(max).replace(".", ",")}, per esempio ${o.esempio || "0,45"}.`;
+      inp.focus(); return;
+    }
+    err.textContent = ""; bSi.disabled = bNo.disabled = true; bSi.textContent = "Salvo…";
+    try { await salva(Math.round(n * 100) / 100); via(); fhVibra(12); }
+    catch (e) {
+      bSi.disabled = bNo.disabled = false; bSi.textContent = "Salva";
+      err.textContent = "Non salvato" + (e && e.message ? ": " + e.message : "") + ".";
+    }
+  };
+  bSi.onclick = vai;
+  inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); vai(); } });
+  inp.addEventListener("input", () => { if (err.textContent) err.textContent = ""; });
+  setTimeout(() => { try { inp.focus(); inp.select(); } catch (e) {} }, 60);
+}
 // Il telefono sa chiedere l'impronta da questa pagina? (pagina sicura https + lettore della piattaforma)
 async function fauImprontaPuo() {
   try {
@@ -22357,6 +22411,9 @@ customElements.define("faber-auto", FaberAuto);
 // km_elettrici (dati dichiarati, per la stima elettrica), benzina_info
 // (prefisso dei sensori «Benzina self … zona»), consigli (script),
 // consigli_sensore (sensore con l'ultima risposta), casa (testo per l'AI).
+// 28/12/26: prezzo_colonnina come input_number = la riga «colonnina» si tocca e si scrive
+// il prezzo (0 = non messo); prezzo_utenti = chi lo può cambiare (nomi o id, senza = tutti);
+// sul tablet a muro (?tablet=) si vede e basta. Anche la colonnina ha le perdite di ricarica.
 // ===========================================================================
 const FAC_CHIAVI = Object.assign({}, FAU_CHIAVI, {
   b50: ["sensor", "last_50km_avg_fuel_consumption", "_last_50km_average_fuel_consumption"],
@@ -22411,6 +22468,11 @@ const FAC_CSS = `
   .fac-cr .v{text-align:right;font-weight:900;font-size:15px;white-space:nowrap}
   .fac-cr .v span{display:block;font-size:10.5px;font-weight:750;color:var(--fau-mut)}
   .fac-cr + .fac-cr{border-top:1px solid rgba(127,140,160,.16);padding-top:7px}
+  button.fac-crb{width:100%;box-sizing:border-box;margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer;
+    -webkit-tap-highlight-color:transparent;border-radius:10px}
+  button.fac-crb:active{opacity:.6}
+  .fac-cr .v .fac-tocca{font-style:normal;font-size:12.5px;font-weight:850;color:#5aa9ff;white-space:normal;display:inline-block;max-width:120px;text-align:right;line-height:1.25}
+  .fh-app.chiaro .fac-cr .v .fac-tocca{color:#1d6fd6}
   .fac-fonte{font-size:10.5px;font-weight:650;color:var(--fau-mut);line-height:1.4}
   .fac-link{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;padding:8px 12px;border-radius:999px;border:0;cursor:pointer;
     background:var(--fau-box);color:inherit;font:inherit;font-size:12.5px;font-weight:800;text-decoration:none}
@@ -22462,12 +22524,36 @@ class FaberAutoConsumi extends FaberAuto {
   }
   setConfig(c) {
     super.setConfig(Object.assign({ perdite_ricarica: 10, prezzo_kwh: null, prezzo_benzina: null, prezzo_colonnina: null,
-      batteria_kwh: null, km_elettrici: null, benzina_info: "sensor.benzina_self", consigli: "", consigli_sensore: "", casa: "" }, c || {}));
+      prezzo_utenti: null, batteria_kwh: null, km_elettrici: null, benzina_info: "sensor.benzina_self", consigli: "", consigli_sensore: "", casa: "" }, c || {}));
     this._storia = null; this._storiaTs = 0; this._ai = null;
     if (!this._bVista) this._bVista = "24h";
   }
   _chiavi() { return FAC_CHIAVI; }
   getCardSize() { return 9; }
+  // Prezzo della colonnina scrivibile: solo se in config c'è un input_number che esiste.
+  _pcEnt() {
+    const v = this._cfg.prezzo_colonnina;
+    if (typeof v !== "string" || !/^input_number\.[a-z0-9_]+$/.test(v.trim())) return null;
+    return this._hass && this._hass.states[v.trim()] ? v.trim() : null;
+  }
+  _pcPuo() {
+    if (fauTablet()) return false;
+    const u = this._cfg.prezzo_utenti == null ? null : [].concat(this._cfg.prezzo_utenti);
+    if (!u) return true;
+    const me = this._hass && this._hass.user;
+    if (!me) return false;
+    const chi = [me.id, me.name].filter(Boolean).map(x => String(x).trim().toLowerCase());
+    return u.some(x => chi.includes(String(x).trim().toLowerCase()));
+  }
+  _apriPrezzoCol() {
+    const ent = this._pcEnt();
+    if (!ent || !this._pcPuo()) return;
+    const st = this._hass.states[ent], att = st.attributes || {};
+    fauPrezzo({ titolo: "Prezzo della colonnina", icona: "mdi:ev-station", unita: "€/kWh", esempio: "es. 0,45",
+      testo: "Quanto paghi ogni kWh con la tua tariffa Enel X Way. Lascia vuoto per toglierlo.",
+      valore: parseFloat(st.state) || 0, max: parseFloat(att.max) || 1.5 },
+      v => this._hass.callService("input_number", "set_value", { entity_id: ent, value: v }));
+  }
   set hass(h) {
     this._hass = h;
     if (Date.now() - this._storiaTs > 30 * 60000) { this._storiaTs = Date.now(); this._caricaStoria(); }
@@ -22572,6 +22658,9 @@ class FaberAutoConsumi extends FaberAuto {
     c.pk = this._prezzo(this._cfg.prezzo_kwh);
     c.pb = this._prezzo(this._cfg.prezzo_benzina);
     c.pc = this._prezzo(this._cfg.prezzo_colonnina);
+    if (c.pc && !(c.pc.v > 0)) c.pc = null;   // 0 = prezzo non ancora messo
+    c.pcEnt = this._pcEnt();
+    c.pcPuo = !!c.pcEnt && this._pcPuo();
     const pre = this._cfg.benzina_info;
     const stS = x => this._hass.states[pre + x];
     c.bInfo = pre ? { n: stS("_distributori_zona"), min: stS("_minimo_zona"), del: stS("_prezzi_del") } : null;
@@ -22585,7 +22674,8 @@ class FaberAutoConsumi extends FaberAuto {
     const perd = Math.max(0, parseFloat(this._cfg.perdite_ricarica) || 0);
     c.perd = perd;
     c.costoE = c.kwh100 && c.pk ? c.kwh100 * (1 + perd / 100) * c.pk.v / 100 : null;
-    c.costoC = c.kwh100 && c.pc ? c.kwh100 * c.pc.v / 100 : null;
+    // 28/12/26: anche la colonnina è corrente alternata (fino a 6,6 kW): stesse perdite della presa di casa
+    c.costoC = c.kwh100 && c.pc ? c.kwh100 * (1 + perd / 100) * c.pc.v / 100 : null;
     // Consigli: l'ultima risposta salvata in HA
     const cs = this._cfg.consigli_sensore && this._hass.states[this._cfg.consigli_sensore];
     c.cons = cs && cs.attributes.testo && !["unknown", "unavailable"].includes(cs.state) ? { testo: cs.attributes.testo, ora: cs.state } : null;
@@ -22727,7 +22817,7 @@ class FaberAutoConsumi extends FaberAuto {
     if (this._cfg.casa) r.push(String(this._cfg.casa));
     if (c.costoB != null) r.push(`Costo a km a benzina: ${f(c.costoB * 100, 2)} € ogni 100 km (consumo ${c.lt.da}).`);
     if (c.costoE != null) r.push(`Costo a km in elettrico caricando a casa: circa ${f(c.costoE * 100, 2)} € ogni 100 km (stima: ${f(c.kwh100, 1)} kWh/100 km dal dato dichiarato più ${f(c.perd)}% di perdite di ricarica).`);
-    if (c.costoC != null) r.push(`Costo a km in elettrico alla colonnina: circa ${f(c.costoC * 100, 2)} € ogni 100 km.`);
+    if (c.costoC != null) r.push(`Costo a km in elettrico caricando alla colonnina: circa ${f(c.costoC * 100, 2)} € ogni 100 km (stessa stima: ${f(c.kwh100, 1)} kWh/100 km più ${f(c.perd)}% di perdite di ricarica, colonnina in corrente alternata).`);
     return r.join("\n");
   }
 
@@ -22803,11 +22893,16 @@ class FaberAutoConsumi extends FaberAuto {
     const rE = riga("#4ade80", "mdi:home-lightning-bolt", "Elettrico, carica a casa",
       c.kwh100 ? `circa ${f(c.kwh100, 1)} kWh/100 km dichiarati + ${f(c.perd)}% perdite${c.pk ? ` × ${f(c.pk.v, 2)} €/kWh` : ""}` : "manca il consumo dichiarato (batteria_kwh, km_elettrici)",
       c.costoE != null ? "~" + eur100(c.costoE) : "metti il prezzo", c.costoE != null ? "ogni 100 km · stima" : "per vedere i costi");
-    const rC = riga("#5aa9ff", "mdi:ev-station", "Elettrico, colonnina",
-      c.pc ? `${f(c.kwh100, 1)} kWh/100 km × ${f(c.pc.v, 2)} €/kWh` : "il prezzo dipende dalla tua tariffa Enel X Way",
-      c.costoC != null ? "~" + eur100(c.costoC) : "metti il prezzo", c.costoC != null ? "ogni 100 km · stima" : "della tua tariffa");
+    // 28/12/26: con prezzo_colonnina = input_number la riga si tocca e si scrive il prezzo (chi può, mai dal tablet)
+    let rC = riga("#5aa9ff", "mdi:ev-station", "Elettrico, colonnina",
+      c.pc ? (c.kwh100 ? `circa ${f(c.kwh100, 1)} kWh/100 km + ${f(c.perd)}% perdite × ${f(c.pc.v, 2)} €/kWh` : `${f(c.pc.v, 2)} €/kWh · manca il consumo dichiarato`)
+        : "il prezzo dipende dalla tua tariffa Enel X Way",
+      c.costoC != null ? "~" + eur100(c.costoC) : c.pc ? "--" : c.pcPuo ? `<em class="fac-tocca">Tocca per mettere il prezzo</em>` : "manca il prezzo",
+      c.costoC != null ? (c.pcPuo ? "ogni 100 km · stima · tocca per cambiare" : "ogni 100 km · stima") : c.pc ? "" : c.pcPuo ? "della tua tariffa" : "");
+    if (c.pcPuo) rC = rC.replace(/^<div class="fac-cr"/, `<button type="button" class="fac-cr fac-crb" data-pcol aria-label="Prezzo della colonnina"`).replace(/<\/div>$/, "</button>");
     const fonte = [];
     if (c.pk) fonte.push(`Corrente ${f(c.pk.v, 2)} €/kWh${c.pk.ent ? "" : " (il tuo prezzo)"}.`);
+    if (c.pc) fonte.push(`Colonnina ${f(c.pc.v, 2)} €/kWh (il tuo prezzo${c.pcPuo ? ", si cambia toccando la riga" : ""}).`);
     if (c.pb) {
       const bi = c.bInfo || {}, nd = bi.n && parseFloat(bi.n.state), del = bi.del && !isNaN(new Date(bi.del.state)) ? new Date(bi.del.state) : null;
       fonte.push(`Benzina self ${f(c.pb.v, 3)} €/l: ${c.pb.ent ? `media${nd ? ` di ${nd} distributori` : ""} entro 10 km da casa, dati ufficiali Osservaprezzi del Ministero (MIMIT)${del ? `, aggiornati al ${del.toLocaleDateString("it-IT", { day: "2-digit", month: "2-digit" })}` : ""}${bi.min && isFinite(parseFloat(bi.min.state)) ? `; il più basso ${f(parseFloat(bi.min.state), 3)} €/l` : ""}.` : "il tuo prezzo."}`);
@@ -22816,7 +22911,7 @@ class FaberAutoConsumi extends FaberAuto {
     const lat = pos && pos.attributes.latitude, lon = pos && pos.attributes.longitude;
     const link = lat != null && lon != null ? `<a class="fac-link" href="https://www.google.com/maps/search/colonnine+di+ricarica/@${lat},${lon},14z" target="_blank" rel="noopener"><ha-icon icon="mdi:map-search-outline"></ha-icon>Colonnine vicino all'auto</a>` : "";
     const sezCosti = `<div class="fau-sez"><h4>Quanto costa ogni 100 km</h4><div class="fac-costi">${rB}${rE}${rC}</div>
-      <div class="fac-fonte">${fonte.join(" ")} La ricarica dalla presa di casa perde un po' di corrente per strada: ${f(c.perd)}% è una stima.</div>${link}</div>`;
+      <div class="fac-fonte">${fonte.join(" ")} La ricarica, dalla presa di casa e dalla colonnina (tutte e due in corrente alternata), perde un po' di corrente per strada: ${f(c.perd)}% è una stima.</div>${link}</div>`;
     // Consigli
     let ai = "";
     if (this._cfg.consigli) {
@@ -22841,6 +22936,8 @@ class FaberAutoConsumi extends FaberAuto {
       </div>`;
     const b = this.querySelector("[data-ai]");
     if (b) b.addEventListener("click", () => { fhVibra(8); this._chiedi(c); });
+    const bp = this.querySelector("[data-pcol]");
+    if (bp) bp.addEventListener("click", () => { fhVibra(6); this._apriPrezzoCol(); });
     this.querySelectorAll("[data-bvista]").forEach(x => x.addEventListener("click", () => {
       if (this._bVista === x.dataset.bvista) return;
       fhVibra(6); this._bVista = x.dataset.bvista; this._firma = ""; this._update();
