@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.196.2";
+const FH_VERSION = "0.197.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21385,6 +21385,29 @@ const FAUG_CSS = `
 .fcx-campo span{flex:0 0 auto;font-size:16px;font-weight:800;color:rgba(238,243,248,.7)}
 .fcx-err{font-size:13px;font-weight:750;color:#ff7a7a;min-height:0}
 .fcx-err:empty{display:none}
+.fcx-box.ric{max-height:calc(100dvh - 36px);overflow-y:auto;-webkit-overflow-scrolling:touch;align-items:stretch;text-align:left;gap:9px;overscroll-behavior:contain}
+.fcx-rtesta{display:flex;gap:12px;align-items:center}
+.fcx-rtesta .fcx-ic{flex:0 0 auto;width:48px;height:48px}
+.fcx-rtesta .fcx-ic ha-icon{--mdc-icon-size:26px}
+.fcx-rtesta .fcx-tit{font-size:18px}
+.fcx-rtesta .fcx-txt{font-size:13px}
+.fcx-det{display:flex;flex-direction:column;gap:5px;padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.06);font-size:13px;font-weight:600;line-height:1.4;color:rgba(238,243,248,.85)}
+.fcx-det b{font-weight:850;color:#eef3f8}
+.fcx-det a{color:#5aa9ff;font-weight:800}
+.fcx-dav{font-size:12px;font-weight:700;color:#ffcf70}
+.fcx-seg{display:grid;grid-template-columns:1fr 1fr;padding:3px;border-radius:14px;background:rgba(255,255,255,.08);margin-top:2px}
+.fcx-seg button{border:0;background:transparent;color:#eef3f8;font:inherit;font-size:14px;font-weight:800;min-height:40px;border-radius:11px;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.fcx-seg button.on{background:#2f7cf6;color:#fff}
+.fcx-lab{font-size:12px;font-weight:800;color:rgba(238,243,248,.6);margin:2px 2px -4px}
+.fcx-campo.pic input{font-size:19px;padding:5px 0}
+.fcx-campo.testo input{text-align:left;font-size:17px;font-weight:750}
+.fcx-ris{font-size:14px;font-weight:850;color:#7ee2a8;text-align:center;min-height:18px}
+.fcx-row.uno{grid-template-columns:1fr}
+.fcx-b.rosso{background:#e5484d;color:#fff}
+.fcx-canc{display:flex;align-items:center;justify-content:center;gap:6px;border:0;background:none;color:#ff8a8a;font:inherit;font-size:14px;font-weight:800;padding:10px;cursor:pointer;min-height:44px}
+.fcx-canc ha-icon{--mdc-icon-size:18px}
+.fcx-conf{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:14px;background:rgba(229,72,77,.14);font-size:14px;font-weight:750;text-align:center}
+.fcx-conf[hidden],.fcx-canc[hidden]{display:none}
 .fmg-scrim{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.66);display:flex;align-items:center;justify-content:center;
   padding:max(12px,env(safe-area-inset-top)) 10px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;animation:fcxIn .16s ease-out}
 .fmg-box{position:relative;width:100%;max-width:1400px;height:100%;max-height:1000px}
@@ -21508,6 +21531,117 @@ function fauPrezzo(o, salva) {
   inp.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); vai(); } });
   inp.addEventListener("input", () => { if (err.textContent) err.textContent = ""; });
   setTimeout(() => { try { inp.focus(); inp.select(); } catch (e) {} }, 60);
+}
+// Finestrella di una ricarica dell'auto (28/12/26). Sul <body> come fauPrezzo. o.r = ricarica (vedi
+// FaberAutoConsumi._ricLeggi), o.puo = si può cambiare, o.salva(nuova) e o.cancella() danno una Promise.
+// Si scrive il prezzo al kWh OPPURE il totale pagato (l'altro si calcola), e se si sanno i kWh della ricevuta.
+const fauNumIt = (x, k) => x == null || !isFinite(x) ? "--" : Number(x).toLocaleString("it-IT", { minimumFractionDigits: k || 0, maximumFractionDigits: k || 0 });
+const fauHM = t => new Date(t).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
+function fauLeggiNum(s) {
+  s = String(s || "").trim().replace(/\s|€/g, "").replace(",", ".");
+  if (s === "") return { vuoto: true, n: null };
+  const n = Number(s);
+  return { vuoto: false, n: isFinite(n) ? n : NaN };
+}
+function fauRicarica(o) {
+  fauCss();
+  document.querySelectorAll(".fcx-scrim").forEach(x => x.remove());
+  const r = o.r, f = fauNumIt;
+  const ov = document.createElement("div");
+  ov.className = "fcx-scrim";
+  const giorno = new Date(r.ini).toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
+  const kwhStima = r.kwh_presa;
+  const det = [
+    `<div><b>Inizio</b> fra le ${fauHM(r.ini_min)} e le ${fauHM(r.ini_max)} · <b>fine</b> fra le ${fauHM(r.fine_min)} e le ${fauHM(r.fine_max)}</div>`,
+    `<div><b>Batteria</b> da ${f(r.p0)}% a ${f(r.p1)}% · circa ${f(r.kwh_batt, 1)} kWh entrati in batteria</div>`,
+    `<div><b>Dalla ${r.dove === "casa" ? "presa" : "colonnina"}</b> circa ${f(kwhStima, 1)} kWh (stima: batteria + ${f(r.perd)}% di perdite)${r.kwh_vero != null ? ` · <b>dalla ricevuta ${f(r.kwh_vero, 2)} kWh</b>` : ""}</div>`,
+    `<div><b>Dove</b> ${fhEsc(r.dove_testo)}${r.lat != null && r.lon != null ? ` · <a href="https://www.google.com/maps/search/?api=1&query=${r.lat},${r.lon}" target="_blank" rel="noopener">vedi sulla mappa</a>` : ""}</div>`,
+    r.tipo === "solo_batteria" ? `<div class="fcx-dav">Non vista «in carica»: la batteria è salita di ${f(r.p1 - r.p0)}% con l'auto ferma fra due letture.</div>` : "",
+    r.nota ? `<div class="fcx-dav">${fhEsc(r.nota)}</div>` : "",
+  ].join("");
+  const usaTot = r.pagato != null;
+  const vP = r.prezzoE != null && !usaTot ? f(r.prezzoE, 2) : "";
+  const vT = usaTot ? f(r.pagato, 2) : "";
+  ov.innerHTML = `<div class="fcx-box ric" role="dialog" aria-modal="true">
+      <div class="fcx-rtesta"><div class="fcx-ic"><ha-icon icon="${r.dove === "casa" ? "mdi:home-lightning-bolt" : "mdi:ev-station"}"></ha-icon></div>
+        <div><div class="fcx-tit">Ricarica di ${fhEsc(giorno)}</div>
+        <div class="fcx-txt">${r.conf ? "Prezzo confermato" : "Prezzo da mettere"}${r.modificato ? ` · cambiata da ${fhEsc(r.modificato.da || "")}` : ""}</div></div></div>
+      <div class="fcx-det">${det}</div>
+      ${o.puo ? `
+      <div class="fcx-seg" role="tablist"><button type="button" data-m="p" class="${usaTot ? "" : "on"}">Prezzo al kWh</button><button type="button" data-m="t" class="${usaTot ? "on" : ""}">Totale pagato</button></div>
+      <label class="fcx-campo"><input data-v type="text" inputmode="decimal" enterkeyhint="done" autocomplete="off" aria-label="Quanto hai pagato"><span data-u></span></label>
+      <div class="fcx-lab">kWh pagati, se li dice la ricevuta (facoltativo)</div>
+      <label class="fcx-campo pic"><input data-k type="text" inputmode="decimal" autocomplete="off" placeholder="~${f(kwhStima, 1)}" value="${r.kwh_vero != null ? f(r.kwh_vero, 2) : ""}" aria-label="kWh della ricevuta"><span>kWh</span></label>
+      <div class="fcx-lab">Nome del posto (facoltativo)</div>
+      <label class="fcx-campo pic testo"><input data-n type="text" autocomplete="off" maxlength="60" placeholder="${r.dove === "casa" ? "Casa" : "es. Enel X, parcheggio…"}" value="${fhEsc(r.nome || "")}" aria-label="Nome del posto"></label>
+      <div class="fcx-ris" aria-live="polite"></div>
+      <div class="fcx-err"></div>
+      <div class="fcx-row"><button type="button" class="fcx-b" data-no>Annulla</button><button type="button" class="fcx-b si" data-si>Salva</button></div>
+      <button type="button" class="fcx-canc" data-canc><ha-icon icon="mdi:trash-can-outline"></ha-icon>Cancella questa ricarica</button>
+      <div class="fcx-conf" hidden><div>Cancellare questa ricarica? Non si può tornare indietro.</div>
+        <div class="fcx-row"><button type="button" class="fcx-b" data-cno>No</button><button type="button" class="fcx-b rosso" data-csi>Cancella</button></div></div>`
+      : `<div class="fcx-ris">${r.costo != null ? `Costo ${fhEur(r.costo)}${r.prezzoE != null ? ` · ${f(r.prezzoE, 2)} €/kWh` : ""}` : "Prezzo non ancora messo"}</div>
+      <div class="fcx-row uno"><button type="button" class="fcx-b si" data-no>Chiudi</button></div>`}</div>`;
+  document.body.appendChild(ov);
+  const via = () => ov.remove();
+  ov.onclick = e => { if (e.target === ov) via(); };
+  ov.querySelectorAll("[data-no]").forEach(b => b.onclick = via);
+  if (!o.puo) return;
+  const q = s => ov.querySelector(s);
+  const inV = q("[data-v]"), inK = q("[data-k]"), inN = q("[data-n]"), uni = q("[data-u]"), ris = q(".fcx-ris"), err = q(".fcx-err");
+  const bSi = q("[data-si]"), bNo = q("[data-no]");
+  let modo = usaTot ? "t" : "p";
+  const metti = () => {
+    ov.querySelectorAll("[data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === modo));
+    uni.textContent = modo === "p" ? "€/kWh" : "€";
+    inV.placeholder = modo === "p" ? "es. 0,45" : "es. 5,20";
+  };
+  const conto = () => {
+    const v = fauLeggiNum(inV.value), k = fauLeggiNum(inK.value);
+    const kwh = !k.vuoto && k.n > 0 ? k.n : kwhStima;
+    const st = !k.vuoto && k.n > 0 ? "" : " (con i kWh stimati)";
+    if (v.vuoto || !(v.n >= 0)) { ris.textContent = ""; return null; }
+    if (modo === "p") { ris.textContent = `Costo: ${fhEur(kwh * v.n)}${st}`; return { prezzo: v.n, pagato: null, kwh }; }
+    ris.textContent = kwh > 0 ? `Vuol dire ${f(v.n / kwh, 2)} €/kWh${st}` : "";
+    return { prezzo: kwh > 0 ? Math.round(v.n / kwh * 1000) / 1000 : null, pagato: v.n, kwh };
+  };
+  inV.value = modo === "p" ? vP : vT;
+  metti(); conto();
+  ov.querySelectorAll("[data-m]").forEach(b => b.onclick = () => {
+    if (b.dataset.m === modo) return;
+    const c = conto();
+    modo = b.dataset.m;
+    inV.value = c ? (modo === "p" ? (c.prezzo != null ? f(c.prezzo, 2) : "") : f(c.kwh * c.prezzo, 2)) : "";
+    metti(); conto(); err.textContent = "";
+  });
+  [inV, inK].forEach(x => x.addEventListener("input", () => { err.textContent = ""; conto(); }));
+  const vai = async () => {
+    const v = fauLeggiNum(inV.value), k = fauLeggiNum(inK.value);
+    if (v.vuoto) { err.textContent = modo === "p" ? "Scrivi quanto hai pagato al kWh, per esempio 0,45." : "Scrivi quanto hai pagato in tutto, per esempio 5,20."; inV.focus(); return; }
+    const maxV = modo === "p" ? 2 : 200;
+    if (!(v.n >= 0) || v.n > maxV) { err.textContent = `Scrivi un numero fra 0 e ${maxV}${modo === "p" ? " €/kWh" : " €"}.`; inV.focus(); return; }
+    if (!k.vuoto && !(k.n > 0 && k.n <= 40)) { err.textContent = "I kWh della ricevuta: un numero fra 0 e 40, oppure lascia vuoto."; inK.focus(); return; }
+    const c = conto();
+    err.textContent = ""; bSi.disabled = bNo.disabled = true; bSi.textContent = "Salvo…";
+    try {
+      await o.salva({ prezzo: c.prezzo, pagato: c.pagato, kwh_vero: k.vuoto ? null : Math.round(k.n * 100) / 100, nome: inN.value.trim().slice(0, 60) });
+      via(); fhVibra(12);
+    } catch (e) {
+      bSi.disabled = bNo.disabled = false; bSi.textContent = "Salva";
+      err.textContent = "Non salvato" + (e && e.message ? ": " + e.message : "") + ".";
+    }
+  };
+  bSi.onclick = vai;
+  inV.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); vai(); } });
+  const conf = q(".fcx-conf"), bC = q("[data-canc]");
+  bC.onclick = () => { conf.hidden = false; bC.hidden = true; };
+  q("[data-cno]").onclick = () => { conf.hidden = true; bC.hidden = false; };
+  q("[data-csi]").onclick = async () => {
+    const b = q("[data-csi]"); b.disabled = true; b.textContent = "Cancello…";
+    try { await o.cancella(); via(); fhVibra(12); }
+    catch (e) { b.disabled = false; b.textContent = "Cancella"; err.textContent = "Non cancellata" + (e && e.message ? ": " + e.message : "") + "."; }
+  };
+  if (!r.conf) setTimeout(() => { try { inV.focus(); inV.select(); } catch (e) {} }, 60);
 }
 // Il telefono sa chiedere l'impronta da questa pagina? (pagina sicura https + lettore della piattaforma)
 async function fauImprontaPuo() {
@@ -22513,6 +22647,39 @@ const FAC_CSS = `
   .fac-btx span.p{transform:none}
   .fac-btx span.u{transform:translateX(-100%)}
   .fac-corpo{display:flex;flex-direction:column;gap:16px}
+  .fac-rora{display:flex;gap:10px;align-items:center;padding:10px 12px;border-radius:16px;background:color-mix(in srgb,#4ade80 16%,transparent)}
+  .fac-rora ha-icon{--mdc-icon-size:22px;color:#4ade80;flex:0 0 auto}
+  .fac-rora b{display:block;font-size:14px;font-weight:900}
+  .fac-rora span{display:block;font-size:11.5px;font-weight:700;color:var(--fau-mut);line-height:1.3}
+  .fac-rult{display:flex;flex-direction:column;gap:6px;width:100%;box-sizing:border-box;margin:0;padding:12px;border-radius:18px;border:0;text-align:left;
+    background:var(--fau-box);color:inherit;font:inherit;-webkit-tap-highlight-color:transparent}
+  button.fac-rult{cursor:pointer}
+  button.fac-rult:active,button.fac-rr:active{opacity:.6}
+  .fac-rult-t{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.05em;color:var(--fau-mut);min-width:0}
+  .fac-rult-t ha-icon{--mdc-icon-size:17px;color:#4ade80;flex:0 0 auto}
+  .fac-rult-t span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fac-rult-g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;align-items:end}
+  .fac-rult-g b{display:block;font-size:26px;font-weight:900;letter-spacing:-.02em;white-space:nowrap}
+  .fac-rult-g b small{font-size:12px;font-weight:800;letter-spacing:0;margin-left:3px;opacity:.75}
+  .fac-rult-g span{display:block;font-size:11px;font-weight:700;color:var(--fau-mut);line-height:1.3}
+  .fac-rult-g .dx{text-align:right}
+  .fac-rult-d{font-size:12.5px;font-weight:750;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fac-rda{align-self:flex-start;font-style:normal;font-size:12px;font-weight:850;padding:5px 10px;border-radius:999px;background:color-mix(in srgb,#ffb020 20%,transparent);color:#ffcf70}
+  .fh-app.chiaro .fac-rda{color:#92400e}
+  .fac-rl{display:flex;flex-direction:column;border-radius:16px;background:var(--fau-box);overflow:hidden}
+  .fac-rr{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:8px;align-items:center;width:100%;box-sizing:border-box;margin:0;padding:11px 12px;border:0;
+    background:none;color:inherit;font:inherit;font-size:12.5px;font-weight:750;text-align:left;min-height:44px;-webkit-tap-highlight-color:transparent}
+  button.fac-rr{cursor:pointer}
+  .fac-rr + .fac-rr{border-top:1px solid rgba(127,140,160,.16)}
+  .fac-rr .g{font-weight:850;white-space:nowrap}
+  .fac-rr .w{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--fau-mut)}
+  .fac-rr .k{white-space:nowrap;color:var(--fau-mut)}
+  .fac-rr .e{white-space:nowrap;font-weight:900;text-align:right;min-width:56px}
+  .fac-rr .e.da{color:#ffb020}
+  .fh-app.chiaro .fac-rr .e.da{color:#b45309}
+  .fac-rpiu{align-self:flex-start;border:0;background:none;color:#5aa9ff;font:inherit;font-size:13px;font-weight:850;padding:6px 2px;cursor:pointer;min-height:36px}
+  .fh-app.chiaro .fac-rpiu{color:#1d6fd6}
+  .fac-rmot span + span{margin-top:3px}
   @container (min-width:760px){
     .fac-corpo{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
   }
@@ -22525,9 +22692,152 @@ class FaberAutoConsumi extends FaberAuto {
   }
   setConfig(c) {
     super.setConfig(Object.assign({ perdite_ricarica: 10, prezzo_kwh: null, prezzo_benzina: null, prezzo_colonnina: null,
-      prezzo_utenti: null, batteria_kwh: null, km_elettrici: null, benzina_info: "sensor.benzina_self", consigli: "", consigli_sensore: "", casa: "" }, c || {}));
+      prezzo_utenti: null, batteria_kwh: null, km_elettrici: null, benzina_info: "sensor.benzina_self", consigli: "", consigli_sensore: "", casa: "",
+      ricariche: "", ricariche_stato: "" }, c || {}));
     this._storia = null; this._storiaTs = 0; this._ai = null;
     if (!this._bVista) this._bVista = "24h";
+    if (this._ricEnt !== (this._cfg.ricariche || "")) { this._ricStacca(); this._ricItems = null; }
+  }
+  // ---- Ricariche registrate da HA (28/12/26): lista to-do (local_todo), una voce per ricarica,
+  // descrizione «FABER-RICARICA {json}», fatta = prezzo confermato. La card la segue con todo/item/subscribe
+  // (cambi da un altro telefono arrivano da soli). Prezzo/totale/cancella solo per prezzo_utenti, mai dal tablet.
+  connectedCallback() { if (super.connectedCallback) super.connectedCallback(); this._ricAttacca(); }
+  disconnectedCallback() { if (super.disconnectedCallback) super.disconnectedCallback(); this._ricStacca(); }
+  _ricStacca() {
+    const u = this._ricUnsub; this._ricUnsub = null; this._ricEnt = null;
+    if (u) Promise.resolve(u).then(f => { try { if (typeof f === "function") f(); } catch (e) {} }).catch(() => {});
+  }
+  _ricAttacca() {
+    const ent = (this._cfg && this._cfg.ricariche) || "";
+    if (!ent || !this._hass || !this.isConnected || this._ricUnsub) return;
+    if (!this._hass.states[ent]) { this._ricItems = null; return; }
+    this._ricEnt = ent;
+    this._ricUnsub = this._hass.connection.subscribeMessage(m => {
+      this._ricItems = (m && m.items) || [];
+      this._firma = ""; this._update();
+    }, { type: "todo/item/subscribe", entity_id: ent }).catch(() => { this._ricUnsub = null; this._ricEnt = null; this._ricItems = "ko"; this._firma = ""; this._update(); });
+  }
+  _ricPuo() {
+    if (fauTablet()) return false;
+    const u = this._cfg.prezzo_utenti == null ? null : [].concat(this._cfg.prezzo_utenti);
+    if (!u) return true;
+    const me = this._hass && this._hass.user;
+    if (!me) return false;
+    const chi = [me.id, me.name].filter(Boolean).map(x => String(x).trim().toLowerCase());
+    return u.some(x => chi.includes(String(x).trim().toLowerCase()));
+  }
+  // Una voce della lista → ricarica con i conti fatti (costo sempre ricalcolato dai numeri salvati).
+  _ricLeggi(it) {
+    const d = String(it.description || "");
+    if (!d.startsWith("FABER-RICARICA ")) return null;
+    let r;
+    try { r = JSON.parse(d.slice(15)); } catch (e) { return null; }
+    if (!r || typeof r !== "object") return null;
+    const t = x => Date.parse(x || "");
+    const mid = (a, b) => isFinite(t(a)) && isFinite(t(b)) ? (t(a) + t(b)) / 2 : isFinite(t(b)) ? t(b) : t(a);
+    r.uid = it.uid; r.conf = it.status === "completed";
+    r.ini = mid(r.ini_min, r.ini_max); r.fine = mid(r.fine_min, r.fine_max);
+    if (!isFinite(r.ini)) return null;
+    r.kwhU = r.kwh_vero != null && r.kwh_vero > 0 ? r.kwh_vero : (r.kwh_presa || 0);
+    r.costo = r.pagato != null ? r.pagato : r.prezzo != null ? Math.round(r.kwhU * r.prezzo * 100) / 100 : null;
+    r.prezzoE = r.pagato != null ? (r.kwhU > 0 ? r.pagato / r.kwhU : null) : r.prezzo;
+    const km = r.dist != null && isFinite(r.dist) ? (r.dist < 1 ? Math.round(r.dist * 1000) + " m" : this._num(r.dist, 1) + " km") : "";
+    r.dove_testo = r.nome ? r.nome + (r.dove === "casa" ? "" : km ? ` (${km} da casa)` : "")
+      : r.dove === "casa" ? "A casa" : r.zona ? r.zona : "Fuori casa" + (km ? ` · ${km} da casa` : "");
+    return r;
+  }
+  _ricCalcola() {
+    if (!this._cfg.ricariche) return null;
+    if (this._ricItems === "ko") return { ko: true };
+    if (!this._hass.states[this._cfg.ricariche]) return { manca: true };
+    if (!Array.isArray(this._ricItems)) return { attesa: true };
+    const lista = this._ricItems.map(x => this._ricLeggi(x)).filter(Boolean).sort((a, b) => b.ini - a.ini);
+    const adesso = new Date(), mese = adesso.getFullYear() * 100 + adesso.getMonth(), anno = adesso.getFullYear();
+    const tot = () => ({ n: 0, kwh: 0, kwhC: 0, eur: 0, daMettere: 0 });
+    const m = tot(), y = tot(), sempre = tot();
+    lista.forEach(r => {
+      const d = new Date(r.ini);
+      const metti = T => { T.n++; T.kwh += r.kwhU; if (r.costo != null) { T.eur += r.costo; T.kwhC += r.kwhU; } if (!r.conf) T.daMettere++; };
+      metti(sempre);
+      if (d.getFullYear() === anno) metti(y);
+      if (d.getFullYear() * 100 + d.getMonth() === mese) metti(m);
+    });
+    // In carica adesso e % salita guidando (motore + frenata), dal sensore di stato
+    const st = this._cfg.ricariche_stato && this._hass.states[this._cfg.ricariche_stato];
+    const a = (st && st.attributes) || {};
+    const ses = st && st.state === "in_carica" && a.sessione && typeof a.sessione === "object" ? a.sessione : null;
+    const mot = a.motore && typeof a.motore === "object" ? a.motore : null;
+    const kM = `${anno}-${String(adesso.getMonth() + 1).padStart(2, "0")}`;
+    const motM = mot ? parseFloat(mot[kM]) || 0 : null;
+    const motY = mot ? Object.keys(mot).filter(k => k.startsWith(anno + "-")).reduce((s, k) => s + (parseFloat(mot[k]) || 0), 0) : null;
+    const tond = T => ({ n: T.n, kwh: Math.round(T.kwh * 100) / 100, eur: Math.round(T.eur * 100) / 100, kwhC: Math.round(T.kwhC * 100) / 100, daMettere: T.daMettere,
+      medio: T.kwhC > 0 ? Math.round(T.eur / T.kwhC * 1000) / 1000 : null });
+    return { lista, mese: tond(m), anno: tond(y), sempre: tond(sempre), annoN: anno,
+      meseNome: adesso.toLocaleDateString("it-IT", { month: "long" }),
+      ses: ses ? { ini_min: ses.ini_min, ini_max: ses.ini_max, p0: ses.p0, pmax: ses.pmax, dove: ses.dove } : null,
+      motM, motY, motDal: mot ? Object.keys(mot).sort()[0] || null : null, haStato: !!st };
+  }
+  _ricApri(uid) {
+    const rc = this._ricCalcola();
+    const r = rc && rc.lista && rc.lista.find(x => x.uid === uid);
+    if (!r) return;
+    const ent = this._cfg.ricariche, puo = this._ricPuo();
+    // callService e non execute_script: execute_script è solo per gli amministratori (Eva non lo è)
+    const scrivi = (dati, fatta) => this._hass.callService("todo", "update_item",
+      { entity_id: ent, item: uid, description: "FABER-RICARICA " + JSON.stringify(dati), status: fatta ? "completed" : "needs_action" });
+    fauRicarica({ r, puo,
+      salva: v => {
+        const it = this._ricItems.find(x => x.uid === uid);
+        let o; try { o = JSON.parse(String(it.description).slice(15)); } catch (e) { return Promise.reject(new Error("ricarica non trovata")); }
+        o.prezzo = v.prezzo; o.pagato = v.pagato; o.kwh_vero = v.kwh_vero; o.nome = v.nome;
+        o.stima = v.kwh_vero == null; o.prezzo_da = "a mano";
+        const kwh = v.kwh_vero != null ? v.kwh_vero : o.kwh_presa;
+        o.costo = v.pagato != null ? v.pagato : v.prezzo != null ? Math.round(kwh * v.prezzo * 100) / 100 : null;
+        o.confermato = true;
+        o.modificato = { da: (this._hass.user && this._hass.user.name) || "", quando: new Date().toISOString() };
+        return scrivi(o, true);
+      },
+      cancella: () => this._hass.callService("todo", "remove_item", { entity_id: ent, item: uid }),
+    });
+  }
+  _ricHTML(rc, c) {
+    const f = (x, k) => this._num(x, k);
+    const nota = `<div class="fau-nota">Le vede da sola Home Assistant, che legge l'auto ogni 30 minuti: inizio e fine sono a mezz'ora. Una ricarica più corta
+      si vede solo se la batteria sale di almeno 3%. I kWh sono una stima (% salita × ${f(parseFloat(this._cfg.batteria_kwh) || 18)} kWh, più le perdite): se li sai dalla ricevuta scrivili.</div>`;
+    if (rc.ko || rc.manca || rc.attesa) return `<div class="fau-sez"><h4>Ricariche</h4><div class="fac-c"><b>--</b><span>${rc.attesa ? "leggo le ricariche…" : rc.manca ? "la lista delle ricariche non c'è in Home Assistant" : "non riesco a leggere le ricariche"}</span></div>${nota}</div>`;
+    const puo = this._ricPuo();
+    const giorno = t => new Date(t).toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" });
+    const inCorso = rc.ses ? `<div class="fac-rora"><ha-icon icon="mdi:battery-charging"></ha-icon><div><b>In carica adesso</b><span>dalle ${fauHM(Date.parse(rc.ses.ini_max))} circa · batteria da ${f(rc.ses.p0)}% a ${f(rc.ses.pmax)}% (ultima lettura)${rc.ses.dove === "casa" ? " · a casa" : " · fuori casa"}</span></div></div>` : "";
+    const costoTxt = r => r.costo != null ? fhEur(r.costo) : "--";
+    const prz = r => r.prezzoE != null ? `${f(r.prezzoE, 2)} €/kWh` : "prezzo da mettere";
+    const L = rc.lista;
+    let ult = "";
+    if (L.length) {
+      const r = L[0];
+      const tag = r.conf ? "" : `<em class="fac-rda">${puo ? "Prezzo da mettere · tocca" : "Prezzo da mettere"}</em>`;
+      const corpo = `<div class="fac-rult-t"><ha-icon icon="${r.dove === "casa" ? "mdi:home-lightning-bolt" : "mdi:ev-station"}"></ha-icon><span>Ultima · ${giorno(r.ini)}, ${fauHM(r.ini)}–${fauHM(r.fine)} circa</span></div>
+        <div class="fac-rult-g"><div><b>${costoTxt(r)}</b><span>${r.costo != null && !r.conf ? "provvisorio · " : ""}${prz(r)}</span></div>
+          <div class="dx"><b>${f(r.kwhU, 1)}<small>kWh</small></b><span>${r.kwh_vero != null ? "dalla ricevuta" : "stima"} · +${f(r.p1 - r.p0)}% (${f(r.p0)}→${f(r.p1)}%)</span></div></div>
+        <div class="fac-rult-d">${fhEsc(r.dove_testo)}</div>${tag}`;
+      ult = puo ? `<button type="button" class="fac-rult" data-ric="${fhEsc(r.uid)}" aria-label="Ricarica di ${giorno(r.ini)}">${corpo}</button>` : `<div class="fac-rult">${corpo}</div>`;
+    }
+    const tutte = !!this._ricTutte, max = tutte ? 100 : 6;
+    const altre = L.slice(1, 1 + max).map(r => {
+      const riga = `<span class="g">${giorno(r.ini)}</span><span class="w">${fhEsc(r.dove === "casa" ? "Casa" : r.nome || (r.zona || "Fuori casa"))}</span>
+        <span class="k">${f(r.kwhU, 1)} kWh</span><span class="e${r.conf ? "" : " da"}">${r.costo != null ? (r.conf ? "" : "~") + costoTxt(r) : "da mettere"}</span>`;
+      return puo ? `<button type="button" class="fac-rr" data-ric="${fhEsc(r.uid)}">${riga}</button>` : `<div class="fac-rr">${riga}</div>`;
+    }).join("");
+    const piu = L.length - 1 > 6 ? `<button type="button" class="fac-rpiu" data-rictutte>${tutte ? "Mostra meno" : `Mostra tutte (${L.length})`}</button>` : "";
+    const box = (tit, T, sotto) => `<div class="fac-kmb"><small>${tit}</small><b>${T.n ? fhEur(T.eur) : "0 €"}</b><span>${T.n ? `${f(T.kwh, 1)} kWh · ${T.n} ${T.n === 1 ? "ricarica" : "ricariche"}` : "nessuna ricarica"}${sotto || ""}</span></div>`;
+    const da = rc.anno.daMettere ? `<div class="fau-nota fac-rnda">${rc.anno.daMettere === 1 ? "1 ricarica ha" : rc.anno.daMettere + " ricariche hanno"} il prezzo da mettere: nei totali c'è il prezzo provvisorio della colonnina${puo ? "; tocca la ricarica e scrivi quanto hai pagato" : ""}.</div>` : "";
+    const tot = L.length ? `<div class="fac-km">${box(rc.meseNome.charAt(0).toUpperCase() + rc.meseNome.slice(1), rc.mese)}${box(String(rc.annoN), rc.anno)}
+      <div class="fac-kmb"><small>Costo medio</small><b>${rc.anno.medio != null ? f(rc.anno.medio, 2) : "--"}<small>€/kWh</small></b><span>${rc.anno.medio != null ? "quest'anno" : "manca il prezzo"}</span></div></div>${da}` : "";
+    const kb = parseFloat(this._cfg.batteria_kwh) || 18;
+    const mot = rc.motM != null ? `<div class="fac-c fac-rmot" style="--c:#ffb020"><div class="tit"><ha-icon icon="mdi:engine"></ha-icon>Ricaricata dall'auto mentre guidi</div>
+      <b>${rc.motM > 0 ? "+" + f(rc.motM) : "0"}<small>% a ${rc.meseNome}</small></b><span>${rc.motM > 0 ? `circa ${f(rc.motM / 100 * kb, 1)} kWh · ` : ""}${rc.motY > 0 ? `nel ${rc.annoN} +${f(rc.motY)}% (circa ${f(rc.motY / 100 * kb, 1)} kWh)` : `nel ${rc.annoN} ancora niente`}</span>
+      <span>Motore a benzina e frenata insieme: l'auto non li dà separati. È una stima al ribasso: Home Assistant somma solo quanto la batteria è salita fra una lettura e l'altra (ogni 30 min) mentre l'auto viaggiava senza cavo. Quanto è costata in benzina non si può dire con questi dati.</span></div>` : "";
+    const vuota = !L.length ? `<div class="fac-c" style="--c:#4ade80"><div class="tit"><ha-icon icon="mdi:ev-station"></ha-icon>Ricariche</div><b>Nessuna</b><span>non c'è ancora nessuna ricarica registrata: la prossima la vede da sola.</span></div>` : "";
+    return `<div class="fau-sez"><h4>Ricariche</h4>${inCorso}${ult}${vuota}${altre ? `<div class="fac-rl">${altre}</div>` : ""}${piu}${tot}${mot}${nota}</div>`;
   }
   _chiavi() { return FAC_CHIAVI; }
   getCardSize() { return 9; }
@@ -22558,6 +22868,7 @@ class FaberAutoConsumi extends FaberAuto {
   set hass(h) {
     this._hass = h;
     if (Date.now() - this._storiaTs > 30 * 60000) { this._storiaTs = Date.now(); this._caricaStoria(); }
+    if (this._cfg && this._cfg.ricariche && !this._ricUnsub) this._ricAttacca();
     this._update();
   }
   // Numero da config: un numero, oppure un'entità con il numero.
@@ -22682,6 +22993,7 @@ class FaberAutoConsumi extends FaberAuto {
     const cs = this._cfg.consigli_sensore && this._hass.states[this._cfg.consigli_sensore];
     c.cons = cs && cs.attributes.testo && !["unknown", "unavailable"].includes(cs.state) ? { testo: cs.attributes.testo, ora: cs.state } : null;
     c.bs = this._serieBat(d, s);
+    c.rc = this._ricCalcola();
     return c;
   }
 
@@ -22808,7 +23120,12 @@ class FaberAutoConsumi extends FaberAuto {
     if (c.bS != null || c.eS != null) r.push(`Consumi da sempre: benzina ${f(c.bS, 1)} l/100 km, elettrico ${f(c.eS, 1)} kWh/100 km${c.eS != null && c.eS < 0 ? " (negativo: il motore ha caricato la batteria più di quanta energia elettrica si è usata, cioè finora quasi tutto a benzina e mai ricaricata dalla presa)" : ""}.`);
     if (c.dist.every(x => x != null)) r.push(`Dove è andata l'energia negli ultimi 50 km: guida ${c.dist[0]}%, impianti elettrici ${c.dist[1]}%, clima ${c.dist[2]}%, altro ${c.dist[3]}%.`);
     if (c.g7) r.push(`Consumo benzina degli ultimi 7 giorni, in l/100 km (0 = giorno senza viaggi): ${c.g7.join(", ")}${c.g7m ? `; media delle altre Atto 2: ${c.g7m.join(", ")}` : ""}.`);
-    if (c.ric) r.push(`Ricariche viste da Home Assistant ${c.ric.dal ? "dal " + this._giorno(c.ric.dal) : ""}: ${c.ric.n}${c.ric.n ? `, in tutto +${f(c.ric.pct)}% di batteria` : ""}.`);
+    if (c.rc && c.rc.lista) {
+      const R = c.rc, T = (n, x) => x.n ? `${n}: ${x.n} ricariche, ${f(x.kwh, 1)} kWh, ${f(x.eur, 2)} euro${x.medio != null ? `, in media ${f(x.medio, 2)} euro/kWh` : ""}${x.daMettere ? ` (${x.daMettere} col prezzo ancora da confermare)` : ""}` : `${n}: nessuna ricarica`;
+      r.push(`Ricariche registrate da Home Assistant (kWh stimati dalla percentuale salita, più le perdite): ${T("questo mese", R.mese)}; ${T("quest'anno", R.anno)}.`);
+      if (R.lista[0]) { const u = R.lista[0]; r.push(`Ultima ricarica il ${this._giorno(u.ini)}, ${u.dove === "casa" ? "a casa" : "fuori casa a una colonnina"}, dal ${f(u.p0)}% al ${f(u.p1)}%, circa ${f(u.kwhU, 1)} kWh${u.costo != null ? `, ${f(u.costo, 2)} euro (${f(u.prezzoE, 2)} euro/kWh${u.conf ? "" : ", prezzo provvisorio"})` : ""}.`); }
+      if (R.motM != null) r.push(`Batteria ricaricata dall'auto mentre si guida (motore a benzina e frenata insieme, stima al ribasso dalle letture ogni 30 minuti): questo mese +${f(R.motM)}%, quest'anno +${f(R.motY)}%.`);
+    } else if (c.ric) r.push(`Ricariche viste da Home Assistant ${c.ric.dal ? "dal " + this._giorno(c.ric.dal) : ""}: ${c.ric.n}${c.ric.n ? `, in tutto +${f(c.ric.pct)}% di batteria` : ""}.`);
     r.push(`Adesso: ${d.carica ? "in carica" : "non in carica"}, spina ${d.spina ? "attaccata" : d.spina === false ? "staccata" : "non si sa"}.`);
     if (d.gomme.some(g => g.v != null)) r.push(`Pressione gomme (bar): ${d.gomme.map(g => g.v == null ? "?" : f(g.v, 1)).join(", ")} (ant. sx, ant. dx, post. sx, post. dx).`);
     const pz = [];
@@ -22885,6 +23202,7 @@ class FaberAutoConsumi extends FaberAuto {
       ${r == null ? `<b>--</b><span>storico non ancora letto</span>` : r.n === 0 ? `<b>Nessuna</b><span>da quando Home Assistant vede l'auto non è mai stata messa in carica</span>`
         : `<b>${r.n}<small>${r.n === 1 ? "ricarica" : "ricariche"}</small></b><span>${r.conPct ? `+${f(r.pct)}% di batteria in tutto${parseFloat(this._cfg.batteria_kwh) > 0 ? ` (circa ${f(r.pct / 100 * parseFloat(this._cfg.batteria_kwh), 1)} kWh)` : ""}` : "percentuale caricata: non si sa"}</span>`}
       </div><div class="fau-nota">Contate dallo stato «In carica» dell'auto; Home Assistant tiene circa 10 giorni di storico.</div></div>`;
+    const sezRicNuova = c.rc ? this._ricHTML(c.rc, c) : "";
     // Costo a km
     const riga = (colr, ic, nome, sotto, v, vs) => `<div class="fac-cr" style="--c:${colr}"><ha-icon icon="${ic}"></ha-icon>
       <div class="n">${nome}<span>${sotto}</span></div><div class="v">${v}<span>${vs}</span></div></div>`;
@@ -22934,13 +23252,16 @@ class FaberAutoConsumi extends FaberAuto {
         <div class="fau-testa"><div><div class="fau-nome">Consumi e viaggi</div>
           <div class="fau-agg">${c.dal ? "Storico " + this._dalTesto(c) : "Storico non ancora disponibile"}</div></div></div>
         ${avviso}
-        <div class="fac-corpo"><div class="fau-basso" style="display:flex;flex-direction:column;gap:16px">${this._batHTML(c.bs)}${km}${sezCons}${sezRic}</div>
+        <div class="fac-corpo"><div class="fau-basso" style="display:flex;flex-direction:column;gap:16px">${this._batHTML(c.bs)}${c.rc ? sezRicNuova : ""}${km}${sezCons}${c.rc ? "" : sezRic}</div>
           <div class="fau-basso" style="display:flex;flex-direction:column;gap:16px">${sezCosti}${ai}</div></div>
       </div>`;
     const b = this.querySelector("[data-ai]");
     if (b) b.addEventListener("click", () => { fhVibra(8); this._chiedi(c); });
     const bp = this.querySelector("[data-pcol]");
     if (bp) bp.addEventListener("click", () => { fhVibra(6); this._apriPrezzoCol(); });
+    this.querySelectorAll("[data-ric]").forEach(x => x.addEventListener("click", () => { fhVibra(6); this._ricApri(x.dataset.ric); }));
+    const bt = this.querySelector("[data-rictutte]");
+    if (bt) bt.addEventListener("click", () => { fhVibra(6); this._ricTutte = !this._ricTutte; this._firma = ""; this._update(); });
     this.querySelectorAll("[data-bvista]").forEach(x => x.addEventListener("click", () => {
       if (this._bVista === x.dataset.bvista) return;
       fhVibra(6); this._bVista = x.dataset.bvista; this._firma = ""; this._update();
