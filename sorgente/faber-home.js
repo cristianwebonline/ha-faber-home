@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.193.0";
+const FH_VERSION = "0.194.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -22332,6 +22332,29 @@ const FAC_CSS = `
   .fac-ai .ora{font-size:10.5px;font-weight:750;color:var(--fau-mut)}
   .fac-ai .ko{color:#ff7a7a;font-weight:800}
   .fh-app.chiaro .fac-ai .ko{color:#c62828}
+  .fac-bt{display:flex;flex-direction:column;gap:9px;padding:12px;border-radius:18px;background:var(--fau-box)}
+  .fac-btt{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+  .fac-btt b{display:block;font-size:22px;font-weight:900;letter-spacing:-.02em;white-space:nowrap}
+  .fac-btt b small{font-size:12px;font-weight:800;letter-spacing:0;margin-left:3px;opacity:.75}
+  .fac-btt span{display:block;font-size:11px;font-weight:700;color:var(--fau-mut);line-height:1.3;margin-top:2px}
+  .fac-tabs{display:inline-flex;padding:3px;border-radius:999px;background:rgba(127,140,160,.16);flex:0 0 auto}
+  .fac-tabs button{border:0;background:transparent;color:inherit;font:inherit;font-size:12px;font-weight:800;padding:6px 11px;border-radius:999px;cursor:pointer;min-height:30px}
+  .fac-tabs button.on{background:rgba(255,255,255,.16);box-shadow:0 1px 3px rgba(0,0,0,.18)}
+  .fh-app.chiaro .fac-tabs button.on{background:#fff}
+  .fac-btg{position:relative;height:120px;margin:4px 30px 0 0}
+  .fac-btg svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+  .fac-btg .gr{stroke:rgba(127,140,160,.22);stroke-width:1}
+  .fac-btg .ln{fill:none;stroke:#4ade80;stroke-width:2.2;stroke-linejoin:round}
+  .fac-btg .ar{fill:#4ade80;opacity:.13}
+  .fac-btg .bc{fill:#4ade80;opacity:.22}
+  .fac-btg .bv{fill:#ffb020;opacity:.28}
+  .fac-btg .py{position:absolute;right:-30px;font-size:10px;font-weight:800;color:var(--fau-mut);transform:translateY(-50%)}
+  .fac-btg .pt{position:absolute;width:9px;height:9px;border-radius:50%;background:#4ade80;transform:translate(-50%,-50%);box-shadow:0 0 0 3px color-mix(in srgb,#4ade80 30%,transparent)}
+  .fac-btg .vu{position:absolute;top:50%;transform:translateY(-50%);font-size:10.5px;font-weight:750;color:var(--fau-mut);text-align:center;padding:0 4px}
+  .fac-btx{position:relative;height:14px;margin-right:30px}
+  .fac-btx span{position:absolute;top:0;font-size:10px;font-weight:750;color:var(--fau-mut);transform:translateX(-50%);white-space:nowrap}
+  .fac-btx span.p{transform:none}
+  .fac-btx span.u{transform:translateX(-100%)}
   .fac-corpo{display:flex;flex-direction:column;gap:16px}
   @container (min-width:760px){
     .fac-corpo{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
@@ -22347,6 +22370,7 @@ class FaberAutoConsumi extends FaberAuto {
     super.setConfig(Object.assign({ perdite_ricarica: 10, prezzo_kwh: null, prezzo_benzina: null, prezzo_colonnina: null,
       batteria_kwh: null, km_elettrici: null, benzina_info: "sensor.benzina_self", consigli: "", consigli_sensore: "", casa: "" }, c || {}));
     this._storia = null; this._storiaTs = 0; this._ai = null;
+    if (!this._bVista) this._bVista = "24h";
   }
   _chiavi() { return FAC_CHIAVI; }
   getCardSize() { return 9; }
@@ -22471,7 +22495,100 @@ class FaberAutoConsumi extends FaberAuto {
     // Consigli: l'ultima risposta salvata in HA
     const cs = this._cfg.consigli_sensore && this._hass.states[this._cfg.consigli_sensore];
     c.cons = cs && cs.attributes.testo && !["unknown", "unavailable"].includes(cs.state) ? { testo: cs.attributes.testo, ora: cs.state } : null;
+    c.bs = this._serieBat(d, s);
     return c;
+  }
+
+  // Storico della batteria (28/12/26): ultime 24 ore o 7 giorni, a gradini come la manda
+  // l'auto (numeri interi), con le ricariche (verde) e i viaggi (arancio, all'ora) dietro.
+  _serieBat(d, s) {
+    const vista = this._bVista === "7g" ? "7g" : "24h";
+    if (!s || !s.batP) return { vista, vuota: true };
+    // «adesso» a passi di 5 minuti: se no la firma cambia a ogni aggiornamento e la card si ridisegna di continuo
+    const ora = Math.floor(Date.now() / 300000) * 300000 + 300000, win = (vista === "7g" ? 7 : 1) * 86400000, t0 = ora - win;
+    const p = s.batP;
+    let ini = this._valoreA(p, t0), tIni = t0;
+    if (ini == null) { const pr = p.find(x => x.t >= t0); if (pr) { ini = pr.v; tIni = pr.t; } }
+    if (ini == null && d.bat == null) return { vista, vuota: true };
+    if (ini == null) { ini = d.bat; tIni = ora; }
+    const pts = [[tIni, ini]];
+    p.forEach(x => { if (x.t > tIni && x.t <= ora && x.v !== pts[pts.length - 1][1]) pts.push([x.t, x.v]); });
+    const fin = d.bat != null ? d.bat : pts[pts.length - 1][1];
+    if (fin !== pts[pts.length - 1][1]) pts.push([ora, fin]);
+    const vs = pts.map(x => x[1]).concat(fin);
+    const min = Math.min(...vs), max = Math.max(...vs);
+    let lo = Math.floor((min - 3) / 5) * 5, hi = Math.ceil((max + 3) / 5) * 5;
+    if (hi - lo < 10) { const m = (hi + lo) / 2; lo = Math.floor(m - 5); hi = lo + 10; }
+    lo = Math.max(0, lo); hi = Math.min(100, Math.max(hi, lo + 10));
+    const X = t => Math.max(0, Math.min(100, (t - t0) / win * 100));
+    const bande = [];
+    const metti = (a, b, tipo) => { a = Math.max(a, t0); b = Math.min(b, ora); if (b > a) bande.push({ a: X(a), b: X(b), tipo }); };
+    // Ricariche: dallo stato «In carica»
+    let on = null;
+    (s.carP || []).forEach(x => {
+      if (x.s === "on" && on == null) on = x.t;
+      else if (x.s === "off" && on != null) { metti(on, x.t, "c"); on = null; }
+    });
+    if (on != null) metti(on, ora, "c");
+    // Viaggi: dove il contachilometri sale (statistiche all'ora; dalla storia al massimo mezz'ora prima)
+    const k = (s.kmP || []).slice().sort((a, b) => a.t - b.t);
+    for (let i = 1; i < k.length; i++) {
+      if (k[i].v > k[i - 1].v) metti(Math.max(k[i - 1].t, k[i].ini < k[i].t ? k[i].ini : k[i].t - 30 * 60000), k[i].t, "v");
+    }
+    return { vista, t0, win, ora, pts: pts.map(([t, v]) => [X(t), v]), fin, ini, tIni, parz: tIni > t0 + 60000, min, max, lo, hi, bande,
+      dati: s.batP.length };
+  }
+
+  _batHTML(bs) {
+    const f = (x, k) => this._num(x, k);
+    const tab = `<div class="fac-tabs" role="tablist">${[["24h", "24 ore"], ["7g", "7 giorni"]].map(([k, t]) =>
+      `<button data-bvista="${k}" class="${bs.vista === k ? "on" : ""}" role="tab" aria-selected="${bs.vista === k}">${t}</button>`).join("")}</div>`;
+    if (bs.vuota) return `<div class="fau-sez"><h4>Storico batteria</h4><div class="fac-bt"><div class="fac-btt"><div><b>--</b><span>storico non ancora letto</span></div>${tab}</div></div></div>`;
+    const kwh = parseFloat(this._cfg.batteria_kwh);
+    const diff = bs.fin - bs.ini;
+    const periodo = bs.vista === "7g" ? "7 giorni" : "24 ore";
+    const carica = bs.bande.some(b => b.tipo === "c"), viaggi = bs.bande.some(b => b.tipo === "v");
+    const quanto = diff === 0 ? "nessun calo" : `${diff > 0 ? "+" : "−"}${f(Math.abs(diff))}%${kwh > 0 ? ` (circa ${f(Math.abs(diff) / 100 * kwh, 2)} kWh)` : ""}`;
+    const sotto = `${bs.parz ? "da " + new Date(bs.tIni).toLocaleDateString("it-IT", { weekday: "short", day: "numeric" }) + " alle " + new Date(bs.tIni).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" }) : "in " + periodo}: ${quanto}`
+      + (bs.max !== bs.min ? ` · fra ${f(bs.min)} e ${f(bs.max)}%` : "");
+    // Disegno: viewBox 0..100 × 0..40, deformato sulla larghezza (le scritte stanno fuori dall'SVG)
+    const Y = v => 40 - (v - bs.lo) / (bs.hi - bs.lo) * 40;
+    const ps = bs.pts;
+    let dl = `M${ps[0][0].toFixed(2)},${Y(ps[0][1]).toFixed(2)}`;
+    for (let i = 1; i < ps.length; i++) dl += `H${ps[i][0].toFixed(2)}V${Y(ps[i][1]).toFixed(2)}`;
+    dl += "H100";
+    const area = `${dl}V40H${ps[0][0].toFixed(2)}Z`;
+    const bande = bs.bande.map(b => `<rect class="${b.tipo === "c" ? "bc" : "bv"}" x="${b.a.toFixed(2)}" y="0" width="${Math.max(0.6, b.b - b.a).toFixed(2)}" height="40"/>`).join("");
+    const righe = [bs.lo, (bs.lo + bs.hi) / 2, bs.hi].map(v => `<line class="gr" x1="0" x2="100" y1="${Y(v).toFixed(2)}" y2="${Y(v).toFixed(2)}" vector-effect="non-scaling-stroke"/>`).join("");
+    const py = [bs.lo, bs.hi].map(v => `<span class="py" style="top:${(Y(v) / 40 * 100).toFixed(1)}%">${f(v)}%</span>`).join("");
+    const vuoto = bs.parz && ps[0][0] > 18 ? `<div class="vu" style="left:0;width:${ps[0][0].toFixed(1)}%">nessun dato prima</div>` : "";
+    const punto = `<span class="pt" style="left:100%;top:${(Y(bs.fin) / 40 * 100).toFixed(1)}%"></span>`;
+    // Ore o giorni sotto
+    const tk = [];
+    if (bs.vista === "24h") {
+      const a = new Date(bs.t0); a.setMinutes(0, 0, 0);
+      for (let t = a.getTime() + 3600000; t < bs.ora - 2 * 3600000; t += 3600000) {
+        if (new Date(t).getHours() % 6 === 0) tk.push([t, new Date(t).toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" })]);
+      }
+    } else {
+      const a = new Date(bs.t0); a.setHours(0, 0, 0, 0);
+      for (let t = a.getTime() + 86400000; t < bs.ora - 6 * 3600000; t += 86400000) {
+        tk.push([t, new Date(t).toLocaleDateString("it-IT", { weekday: "short", day: "numeric" })]);
+      }
+    }
+    const xl = `<span class="p" style="left:0">${bs.vista === "24h" ? "ieri" : "7 giorni fa"}</span>`
+      + tk.filter(([t]) => { const x = (t - bs.t0) / bs.win * 100; return x > (bs.vista === "24h" ? 12 : 28) && x < 84; })
+        .map(([t, s]) => `<span style="left:${((t - bs.t0) / bs.win * 100).toFixed(1)}%">${s}</span>`).join("")
+      + `<span class="u" style="left:100%">adesso</span>`;
+    const leg = (carica || viaggi) ? `<div class="fac-leg">${carica ? `<span style="--q:color-mix(in srgb,#4ade80 45%,transparent)">In carica</span>` : ""}${viaggi ? `<span style="--q:color-mix(in srgb,#ffb020 55%,transparent)">In viaggio (all'ora)</span>` : ""}</div>` : "";
+    return `<div class="fau-sez"><h4>Storico batteria</h4><div class="fac-bt">
+      <div class="fac-btt"><div><b>${f(bs.fin)}<small>%</small></b><span>${sotto}</span></div>${tab}</div>
+      <div class="fac-btg" role="img" aria-label="Batteria nelle ultime ${periodo}: da ${f(bs.ini)} a ${f(bs.fin)}%">
+        <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">${bande}${righe}<path class="ar" d="${area}"/><path class="ln" d="${dl}" vector-effect="non-scaling-stroke"/></svg>
+        ${py}${vuoto}${punto}</div>
+      <div class="fac-btx">${xl}</div>${leg}
+      <div class="fau-nota">L'auto manda la batteria a numeri interi${kwh > 0 ? ` (1% = circa ${f(kwh / 100, 2)} kWh)` : ""}: un calo più piccolo non si vede. Con il freddo la percentuale può scendere anche senza consumo vero.</div>
+    </div></div>`;
   }
 
   _update() {
@@ -22625,11 +22742,15 @@ class FaberAutoConsumi extends FaberAuto {
         <div class="fau-testa"><div><div class="fau-nome">Consumi e viaggi</div>
           <div class="fau-agg">${c.dal ? "Storico " + this._dalTesto(c) : "Storico non ancora disponibile"}</div></div></div>
         ${avviso}
-        <div class="fac-corpo"><div class="fau-basso" style="display:flex;flex-direction:column;gap:16px">${km}${sezCons}${sezRic}</div>
+        <div class="fac-corpo"><div class="fau-basso" style="display:flex;flex-direction:column;gap:16px">${this._batHTML(c.bs)}${km}${sezCons}${sezRic}</div>
           <div class="fau-basso" style="display:flex;flex-direction:column;gap:16px">${sezCosti}${ai}</div></div>
       </div>`;
     const b = this.querySelector("[data-ai]");
     if (b) b.addEventListener("click", () => { fhVibra(8); this._chiedi(c); });
+    this.querySelectorAll("[data-bvista]").forEach(x => x.addEventListener("click", () => {
+      if (this._bVista === x.dataset.bvista) return;
+      fhVibra(6); this._bVista = x.dataset.bvista; this._firma = ""; this._update();
+    }));
   }
 }
 customElements.define("faber-auto-consumi", FaberAutoConsumi);
