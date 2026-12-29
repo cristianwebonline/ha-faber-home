@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.197.0";
+const FH_VERSION = "0.198.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21408,6 +21408,32 @@ const FAUG_CSS = `
 .fcx-canc ha-icon{--mdc-icon-size:18px}
 .fcx-conf{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:14px;background:rgba(229,72,77,.14);font-size:14px;font-weight:750;text-align:center}
 .fcx-conf[hidden],.fcx-canc[hidden]{display:none}
+.fcx-box.diario{max-width:520px}
+.fcx-dtesta{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.fcx-x{flex:0 0 auto;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.1);color:#eef3f8;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.fcx-x ha-icon{--mdc-icon-size:22px}
+.fcx-dtot{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fcx-dtot > div{padding:10px 12px;border-radius:14px;background:rgba(255,255,255,.07);display:flex;flex-direction:column;gap:2px;min-width:0}
+.fcx-dtot small{font-size:11px;font-weight:850;text-transform:uppercase;letter-spacing:.05em;color:rgba(238,243,248,.6)}
+.fcx-dtot b{font-size:22px;font-weight:900;letter-spacing:-.02em;white-space:nowrap}
+.fcx-dtot b i{font-style:normal;font-size:12px;font-weight:800;margin-left:3px;opacity:.7}
+.fcx-dnota{font-size:12px;font-weight:650;line-height:1.4;color:rgba(238,243,248,.65)}
+.fcx-dm{display:flex;flex-direction:column;border-radius:16px;background:rgba(255,255,255,.05);overflow:hidden}
+.fcx-dmt{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:9px 12px;font-size:12px;font-weight:850;color:rgba(238,243,248,.75);background:rgba(255,255,255,.06)}
+.fcx-dmt span:first-child{color:#eef3f8;font-size:13px}
+.fcx-dmt b{color:#7ee2a8}
+.fcx-dr{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;box-sizing:border-box;margin:0;padding:10px 12px;border:0;
+  background:none;color:#eef3f8;font:inherit;text-align:left;min-height:52px;-webkit-tap-highlight-color:transparent}
+button.fcx-dr{cursor:pointer}
+button.fcx-dr:active{opacity:.6}
+.fcx-dr + .fcx-dr{border-top:1px solid rgba(255,255,255,.08)}
+.fcx-dr .ic ha-icon{--mdc-icon-size:20px;color:#4ade80}
+.fcx-dr .t,.fcx-dr .n{display:flex;flex-direction:column;gap:2px;min-width:0}
+.fcx-dr .t b{font-size:14px;font-weight:850;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fcx-dr small{font-size:11.5px;font-weight:700;color:rgba(238,243,248,.62);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fcx-dr .n{text-align:right}
+.fcx-dr .n b{font-size:15px;font-weight:900;white-space:nowrap}
+.fcx-dr .n b.da{color:#ffcf70}
 .fmg-scrim{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.66);display:flex;align-items:center;justify-content:center;
   padding:max(12px,env(safe-area-inset-top)) 10px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;animation:fcxIn .16s ease-out}
 .fmg-box{position:relative;width:100%;max-width:1400px;height:100%;max-height:1000px}
@@ -21583,7 +21609,8 @@ function fauRicarica(o) {
       : `<div class="fcx-ris">${r.costo != null ? `Costo ${fhEur(r.costo)}${r.prezzoE != null ? ` · ${f(r.prezzoE, 2)} €/kWh` : ""}` : "Prezzo non ancora messo"}</div>
       <div class="fcx-row uno"><button type="button" class="fcx-b si" data-no>Chiudi</button></div>`}</div>`;
   document.body.appendChild(ov);
-  const via = () => ov.remove();
+  // o.dopo: aperta dal diario, alla chiusura si torna al diario (coi dati nuovi)
+  const via = () => { ov.remove(); if (o.dopo) setTimeout(o.dopo, 350); };
   ov.onclick = e => { if (e.target === ov) via(); };
   ov.querySelectorAll("[data-no]").forEach(b => b.onclick = via);
   if (!o.puo) return;
@@ -21642,6 +21669,53 @@ function fauRicarica(o) {
     catch (e) { b.disabled = false; b.textContent = "Cancella"; err.textContent = "Non cancellata" + (e && e.message ? ": " + e.message : "") + "."; }
   };
   if (!r.conf) setTimeout(() => { try { inV.focus(); inV.select(); } catch (e) {} }, 60);
+}
+// Diario delle ricariche (30/12/26): tutte le ricariche, mese per mese, coi totali (kWh e €) in cima e per mese.
+// o.rc = FaberAutoConsumi._ricCalcola(), o.apri(uid) = apre la finestrella della ricarica, o.puo = si può toccare.
+function fauDiarioRic(o) {
+  fauCss();
+  document.querySelectorAll(".fcx-scrim").forEach(x => x.remove());
+  const rc = o.rc, L = rc.lista || [], f = fauNumIt;
+  const ov = document.createElement("div");
+  ov.className = "fcx-scrim";
+  const T = rc.sempre;
+  const kb = L.reduce((s, r) => s + (r.kwh_batt || 0), 0);
+  const mesi = [];
+  L.forEach(r => {
+    const d = new Date(r.ini), k = d.getFullYear() * 100 + d.getMonth();
+    let m = mesi.find(x => x.k === k);
+    if (!m) { m = { k, nome: d.toLocaleDateString("it-IT", { month: "long", year: "numeric" }), n: 0, kwh: 0, eur: 0, da: 0, righe: [] }; mesi.push(m); }
+    m.n++; m.kwh += r.kwhU; if (r.costo != null) m.eur += r.costo; if (!r.conf) m.da++; m.righe.push(r);
+  });
+  const riga = r => {
+    const g = new Date(r.ini).toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" });
+    const dove = r.dove === "casa" ? "Casa" : r.nome || r.zona || "Fuori casa";
+    const corpo = `<span class="ic"><ha-icon icon="${r.dove === "casa" ? "mdi:home-lightning-bolt" : "mdi:ev-station"}"></ha-icon></span>
+      <span class="t"><b>${fhEsc(g)} · ${fauHM(r.ini)}</b><small>${fhEsc(dove)} · ${f(r.p0)}→${f(r.p1)}%</small></span>
+      <span class="n"><b class="${r.conf ? "" : "da"}">${r.costo != null ? (r.conf ? "" : "~") + fhEur(r.costo) : "da mettere"}</b>
+        <small>${f(r.kwhU, 1)} kWh${r.prezzoE != null ? " · " + f(r.prezzoE, 2) + " €/kWh" : ""}</small></span>`;
+    return o.puo ? `<button type="button" class="fcx-dr" data-u="${fhEsc(r.uid)}">${corpo}</button>` : `<div class="fcx-dr">${corpo}</div>`;
+  };
+  const corpo = L.length ? mesi.map(m => `<div class="fcx-dm"><div class="fcx-dmt"><span>${fhEsc(m.nome.charAt(0).toUpperCase() + m.nome.slice(1))}</span>
+      <span>${m.n} ${m.n === 1 ? "ricarica" : "ricariche"} · ${f(m.kwh, 1)} kWh · <b>${fhEur(m.eur)}</b></span></div>${m.righe.map(riga).join("")}</div>`).join("")
+    : `<div class="fcx-txt">Nessuna ricarica registrata: la prossima la vede da sola.</div>`;
+  ov.innerHTML = `<div class="fcx-box ric diario" role="dialog" aria-modal="true" aria-label="Diario delle ricariche">
+      <div class="fcx-dtesta"><div class="fcx-rtesta"><div class="fcx-ic"><ha-icon icon="mdi:notebook-outline"></ha-icon></div>
+        <div><div class="fcx-tit">Diario delle ricariche</div><div class="fcx-txt">${L.length ? `dal ${fhEsc(new Date(L[L.length - 1].ini).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" }))}` : "ancora vuoto"}</div></div></div>
+        <button type="button" class="fcx-x" data-no aria-label="Chiudi"><ha-icon icon="mdi:close"></ha-icon></button></div>
+      <div class="fcx-dtot">
+        <div><small>Speso</small><b>${fhEur(T.eur)}</b></div>
+        <div><small>Caricati</small><b>${f(T.kwh, 1)}<i>kWh</i></b></div>
+        <div><small>Ricariche</small><b>${T.n}</b></div>
+        <div><small>Costo medio</small><b>${T.medio != null ? f(T.medio, 2) : "--"}<i>€/kWh</i></b></div></div>
+      <div class="fcx-dnota">kWh dalla presa/colonnina (stima, o quelli della ricevuta se li hai scritti); in batteria circa ${f(kb, 1)} kWh.${T.daMettere ? ` ${T.daMettere === 1 ? "1 ricarica ha" : T.daMettere + " ricariche hanno"} il prezzo provvisorio (segnato con ~)${o.puo ? ": toccala e scrivi quanto hai pagato" : ""}.` : ""}</div>
+      ${corpo}
+      <div class="fcx-row uno"><button type="button" class="fcx-b si" data-no>Chiudi</button></div></div>`;
+  document.body.appendChild(ov);
+  const via = () => ov.remove();
+  ov.onclick = e => { if (e.target === ov) via(); };
+  ov.querySelectorAll("[data-no]").forEach(b => b.onclick = via);
+  ov.querySelectorAll("[data-u]").forEach(b => b.onclick = () => { fhVibra(6); via(); o.apri(b.dataset.u); });
 }
 // Il telefono sa chiedere l'impronta da questa pagina? (pagina sicura https + lettore della piattaforma)
 async function fauImprontaPuo() {
@@ -22680,6 +22754,15 @@ const FAC_CSS = `
   .fac-rpiu{align-self:flex-start;border:0;background:none;color:#5aa9ff;font:inherit;font-size:13px;font-weight:850;padding:6px 2px;cursor:pointer;min-height:36px}
   .fh-app.chiaro .fac-rpiu{color:#1d6fd6}
   .fac-rmot span + span{margin-top:3px}
+  .fac-rdia{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;margin:0;padding:12px 12px;border:0;border-radius:16px;cursor:pointer;
+    background:color-mix(in srgb,#5aa9ff 16%,var(--fau-box));color:inherit;font:inherit;text-align:left;min-height:56px;-webkit-tap-highlight-color:transparent}
+  .fac-rdia:active{opacity:.6}
+  .fac-rdia > ha-icon{--mdc-icon-size:24px;color:#5aa9ff;flex:0 0 auto}
+  .fac-rdia > ha-icon.fr{--mdc-icon-size:22px;color:var(--fau-mut)}
+  .fac-rdia span{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .fac-rdia b{font-size:15px;font-weight:900}
+  .fac-rdia small{font-size:12px;font-weight:750;color:var(--fau-mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fh-app.chiaro .fac-rdia > ha-icon:not(.fr){color:#1d6fd6}
   @container (min-width:760px){
     .fac-corpo{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
   }
@@ -22777,7 +22860,12 @@ class FaberAutoConsumi extends FaberAuto {
       ses: ses ? { ini_min: ses.ini_min, ini_max: ses.ini_max, p0: ses.p0, pmax: ses.pmax, dove: ses.dove } : null,
       motM, motY, motDal: mot ? Object.keys(mot).sort()[0] || null : null, haStato: !!st };
   }
-  _ricApri(uid) {
+  _ricDiario() {
+    const rc = this._ricCalcola();
+    if (!rc || !rc.lista) return;
+    fauDiarioRic({ rc, puo: this._ricPuo(), apri: uid => this._ricApri(uid, true) });
+  }
+  _ricApri(uid, daDiario) {
     const rc = this._ricCalcola();
     const r = rc && rc.lista && rc.lista.find(x => x.uid === uid);
     if (!r) return;
@@ -22785,7 +22873,7 @@ class FaberAutoConsumi extends FaberAuto {
     // callService e non execute_script: execute_script è solo per gli amministratori (Eva non lo è)
     const scrivi = (dati, fatta) => this._hass.callService("todo", "update_item",
       { entity_id: ent, item: uid, description: "FABER-RICARICA " + JSON.stringify(dati), status: fatta ? "completed" : "needs_action" });
-    fauRicarica({ r, puo,
+    fauRicarica({ r, puo, dopo: daDiario ? () => { if (this.isConnected) this._ricDiario(); } : null,
       salva: v => {
         const it = this._ricItems.find(x => x.uid === uid);
         let o; try { o = JSON.parse(String(it.description).slice(15)); } catch (e) { return Promise.reject(new Error("ricarica non trovata")); }
@@ -22837,7 +22925,11 @@ class FaberAutoConsumi extends FaberAuto {
       <b>${rc.motM > 0 ? "+" + f(rc.motM) : "0"}<small>% a ${rc.meseNome}</small></b><span>${rc.motM > 0 ? `circa ${f(rc.motM / 100 * kb, 1)} kWh · ` : ""}${rc.motY > 0 ? `nel ${rc.annoN} +${f(rc.motY)}% (circa ${f(rc.motY / 100 * kb, 1)} kWh)` : `nel ${rc.annoN} ancora niente`}</span>
       <span>Motore a benzina e frenata insieme: l'auto non li dà separati. È una stima al ribasso: Home Assistant somma solo quanto la batteria è salita fra una lettura e l'altra (ogni 30 min) mentre l'auto viaggiava senza cavo. Quanto è costata in benzina non si può dire con questi dati.</span></div>` : "";
     const vuota = !L.length ? `<div class="fac-c" style="--c:#4ade80"><div class="tit"><ha-icon icon="mdi:ev-station"></ha-icon>Ricariche</div><b>Nessuna</b><span>non c'è ancora nessuna ricarica registrata: la prossima la vede da sola.</span></div>` : "";
-    return `<div class="fau-sez"><h4>Ricariche</h4>${inCorso}${ult}${vuota}${altre ? `<div class="fac-rl">${altre}</div>` : ""}${piu}${tot}${mot}${nota}</div>`;
+    const S = rc.sempre;
+    const diario = L.length ? `<button type="button" class="fac-rdia" data-ricdiario aria-label="Apri il diario delle ricariche">
+      <ha-icon icon="mdi:notebook-outline"></ha-icon><span><b>Diario delle ricariche</b><small>${S.n} ${S.n === 1 ? "ricarica" : "ricariche"} · ${f(S.kwh, 1)} kWh · ${fhEur(S.eur)} in tutto</small></span>
+      <ha-icon class="fr" icon="mdi:chevron-right"></ha-icon></button>` : "";
+    return `<div class="fau-sez"><h4>Ricariche</h4>${inCorso}${diario}${ult}${vuota}${altre ? `<div class="fac-rl">${altre}</div>` : ""}${piu}${tot}${mot}${nota}</div>`;
   }
   _chiavi() { return FAC_CHIAVI; }
   getCardSize() { return 9; }
@@ -23260,6 +23352,8 @@ class FaberAutoConsumi extends FaberAuto {
     const bp = this.querySelector("[data-pcol]");
     if (bp) bp.addEventListener("click", () => { fhVibra(6); this._apriPrezzoCol(); });
     this.querySelectorAll("[data-ric]").forEach(x => x.addEventListener("click", () => { fhVibra(6); this._ricApri(x.dataset.ric); }));
+    const bdia = this.querySelector("[data-ricdiario]");
+    if (bdia) bdia.addEventListener("click", () => { fhVibra(6); this._ricDiario(); });
     const bt = this.querySelector("[data-rictutte]");
     if (bt) bt.addEventListener("click", () => { fhVibra(6); this._ricTutte = !this._ricTutte; this._firma = ""; this._update(); });
     this.querySelectorAll("[data-bvista]").forEach(x => x.addEventListener("click", () => {
