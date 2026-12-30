@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.198.0";
+const FH_VERSION = "0.199.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21434,6 +21434,26 @@ button.fcx-dr:active{opacity:.6}
 .fcx-dr .n{text-align:right}
 .fcx-dr .n b{font-size:15px;font-weight:900;white-space:nowrap}
 .fcx-dr .n b.da{color:#ffcf70}
+.fcx-dsez{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:16px;background:rgba(255,255,255,.05)}
+.fcx-dst{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:900;text-transform:uppercase;letter-spacing:.05em;color:rgba(238,243,248,.8)}
+.fcx-dst ha-icon{--mdc-icon-size:18px;color:#7ee2a8}
+.fcx-dver{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:12px;font-size:13.5px;font-weight:700;line-height:1.4}
+.fcx-dver.ok{background:rgba(74,222,128,.14)}
+.fcx-dver.ko{background:rgba(255,176,32,.16)}
+.fcx-dver ha-icon{--mdc-icon-size:20px;flex:0 0 auto;margin-top:1px}
+.fcx-dver.ok ha-icon{color:#4ade80}
+.fcx-dver.ko ha-icon{color:#ffb020}
+.fcx-dg{display:flex;gap:8px;align-items:flex-start;font-size:13px;font-weight:650;line-height:1.4;color:rgba(238,243,248,.82)}
+.fcx-dg ha-icon{--mdc-icon-size:19px;flex:0 0 auto;color:var(--c);margin-top:1px}
+.fcx-dg b{color:#eef3f8;font-weight:850}
+.fcx-eai{display:flex;flex-direction:column;gap:8px;margin-top:4px}
+.fcx-eait{padding:10px 12px;border-radius:12px;background:rgba(143,180,255,.12);font-size:13.5px;font-weight:650;line-height:1.45}
+.fcx-eait p{margin:0 0 6px}
+.fcx-eait ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px}
+.fcx-eait small{display:block;margin-top:6px;font-size:11px;font-weight:750;color:rgba(238,243,248,.55)}
+.fcx-eaib{display:flex;align-items:center;justify-content:center;gap:8px;background:rgba(143,180,255,.18);color:#dbe6ff;min-height:46px}
+.fcx-eaib ha-icon{--mdc-icon-size:19px}
+.fcx-eaib[disabled]{opacity:.7}
 .fmg-scrim{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.66);display:flex;align-items:center;justify-content:center;
   padding:max(12px,env(safe-area-inset-top)) 10px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;animation:fcxIn .16s ease-out}
 .fmg-box{position:relative;width:100%;max-width:1400px;height:100%;max-height:1000px}
@@ -21687,11 +21707,22 @@ function fauDiarioRic(o) {
     if (!m) { m = { k, nome: d.toLocaleDateString("it-IT", { month: "long", year: "numeric" }), n: 0, kwh: 0, eur: 0, da: 0, righe: [] }; mesi.push(m); }
     m.n++; m.kwh += r.kwhU; if (r.costo != null) m.eur += r.costo; if (!r.conf) m.da++; m.righe.push(r);
   });
+  // 30/12/26: km fatti con le ricariche e quanto sarebbero costati a benzina
+  const e = o.e, kmDi = r => o.km ? o.km(r) : null;
+  let kmTot = 0, kmN = 0, bzC = 0, euC = 0, kmC = 0;
+  L.forEach(r => {
+    const km = kmDi(r);
+    if (km == null) return;
+    kmTot += km; kmN++;
+    if (r.costo != null) { euC += r.costo; kmC += km; }
+  });
+  if (e && e.lt && e.pb) bzC = kmC * e.lt.v / 100 * e.pb;
   const riga = r => {
     const g = new Date(r.ini).toLocaleDateString("it-IT", { weekday: "short", day: "numeric", month: "short" });
     const dove = r.dove === "casa" ? "Casa" : r.nome || r.zona || "Fuori casa";
+    const km = kmDi(r);
     const corpo = `<span class="ic"><ha-icon icon="${r.dove === "casa" ? "mdi:home-lightning-bolt" : "mdi:ev-station"}"></ha-icon></span>
-      <span class="t"><b>${fhEsc(g)} · ${fauHM(r.ini)}</b><small>${fhEsc(dove)} · ${f(r.p0)}→${f(r.p1)}%</small></span>
+      <span class="t"><b>${fhEsc(g)} · ${fauHM(r.ini)}</b><small>${fhEsc(dove)} · ${f(r.p0)}→${f(r.p1)}%${km != null ? ` · ~${f(km)} km` : ""}</small></span>
       <span class="n"><b class="${r.conf ? "" : "da"}">${r.costo != null ? (r.conf ? "" : "~") + fhEur(r.costo) : "da mettere"}</b>
         <small>${f(r.kwhU, 1)} kWh${r.prezzoE != null ? " · " + f(r.prezzoE, 2) + " €/kWh" : ""}</small></span>`;
     return o.puo ? `<button type="button" class="fcx-dr" data-u="${fhEsc(r.uid)}">${corpo}</button>` : `<div class="fcx-dr">${corpo}</div>`;
@@ -21699,6 +21730,27 @@ function fauDiarioRic(o) {
   const corpo = L.length ? mesi.map(m => `<div class="fcx-dm"><div class="fcx-dmt"><span>${fhEsc(m.nome.charAt(0).toUpperCase() + m.nome.slice(1))}</span>
       <span>${m.n} ${m.n === 1 ? "ricarica" : "ricariche"} · ${f(m.kwh, 1)} kWh · <b>${fhEur(m.eur)}</b></span></div>${m.righe.map(riga).join("")}</div>`).join("")
     : `<div class="fcx-txt">Nessuna ricarica registrata: la prossima la vede da sola.</div>`;
+  // Quanta strada ci fai e confronto con la benzina
+  let strada = "";
+  if (e && e.el && kmN) {
+    const diff = bzC - euC;
+    const kmDich = e.mis && e.dich ? kmTot * e.el.v / e.dich : null;
+    const ver = e.lt && e.pb && kmC > 0 ? `<div class="fcx-dver ${diff >= 0 ? "ok" : "ko"}"><ha-icon icon="${diff >= 0 ? "mdi:thumb-up-outline" : "mdi:gas-station"}"></ha-icon>
+        <span>${diff >= 0 ? `In elettrico hai speso <b>${fhEur(euC)}</b> invece di circa <b>${fhEur(bzC)}</b> di benzina: <b>risparmiati ~${fhEur(diff)}</b>.`
+          : `In elettrico hai speso <b>${fhEur(euC)}</b>; a benzina sarebbero stati circa <b>${fhEur(bzC)}</b>: <b>~${fhEur(-diff)} in più</b> con la corrente.`}</span></div>` : "";
+    strada = `<div class="fcx-dsez"><div class="fcx-dst"><ha-icon icon="mdi:road-variant"></ha-icon>Quanta strada ci fai</div>
+      <div class="fcx-dtot"><div><small>In elettrico</small><b>~${f(kmTot)}<i>km</i></b></div>
+        <div><small>Gli stessi a benzina</small><b>${e.lt && e.pb ? "~" + fhEur(kmTot * e.lt.v / 100 * e.pb) : "--"}</b></div></div>${ver}
+      <div class="fcx-dnota">km = kWh entrati in batteria ÷ ${f(e.el.v, 1)} kWh ogni 100 km (${fhEsc(e.el.da)})${kmDich != null ? `; col consumo dichiarato (${f(e.dich, 1)}) sarebbero ~${f(kmDich)} km` : ""}.
+        ${e.lt && e.pb ? `Benzina: ${f(e.lt.v, 1)} l/100 km (${fhEsc(e.lt.da)}) × ${f(e.pb, 3)} €/l, media della zona.` : "Per il confronto manca il consumo o il prezzo della benzina."}
+        ${kmC < kmTot - 0.5 ? " Nel confronto in euro solo le ricariche col prezzo." : ""}</div></div>`;
+  }
+  // L'esperto: giudizio coi numeri + parere scritto dell'AI a richiesta
+  const LIV = { ok: ["mdi:check-circle", "#4ade80"], warn: ["mdi:alert-circle", "#ffb020"], ko: ["mdi:close-circle", "#ff6b6b"], info: ["mdi:information", "#8fb4ff"] };
+  const esp = e && e.G && e.G.length ? `<div class="fcx-dsez"><div class="fcx-dst"><ha-icon icon="mdi:account-tie-outline"></ha-icon>L'esperto dei consumi</div>
+      ${e.G.map(g => `<div class="fcx-dg" style="--c:${LIV[g.liv][1]}"><ha-icon icon="${LIV[g.liv][0]}"></ha-icon><span><b>${fhEsc(g.tit)}</b> ${fhEsc(g.txt)}</span></div>`).join("")}
+      ${o.chiedi ? `<div class="fcx-eai">${o.ai ? `<div class="fcx-eait">${o.fmt(o.ai.testo)}<small>parere dell'AI delle ${fauHM(o.ai.ora)}</small></div>` : ""}
+        <button type="button" class="fcx-b fcx-eaib" data-esperto><ha-icon icon="mdi:robot-outline"></ha-icon>${o.ai ? "Chiedi di nuovo all'esperto" : "Chiedi il parere dell'esperto"}</button></div>` : ""}</div>` : "";
   ov.innerHTML = `<div class="fcx-box ric diario" role="dialog" aria-modal="true" aria-label="Diario delle ricariche">
       <div class="fcx-dtesta"><div class="fcx-rtesta"><div class="fcx-ic"><ha-icon icon="mdi:notebook-outline"></ha-icon></div>
         <div><div class="fcx-tit">Diario delle ricariche</div><div class="fcx-txt">${L.length ? `dal ${fhEsc(new Date(L[L.length - 1].ini).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" }))}` : "ancora vuoto"}</div></div></div>
@@ -21709,10 +21761,24 @@ function fauDiarioRic(o) {
         <div><small>Ricariche</small><b>${T.n}</b></div>
         <div><small>Costo medio</small><b>${T.medio != null ? f(T.medio, 2) : "--"}<i>€/kWh</i></b></div></div>
       <div class="fcx-dnota">kWh dalla presa/colonnina (stima, o quelli della ricevuta se li hai scritti); in batteria circa ${f(kb, 1)} kWh.${T.daMettere ? ` ${T.daMettere === 1 ? "1 ricarica ha" : T.daMettere + " ricariche hanno"} il prezzo provvisorio (segnato con ~)${o.puo ? ": toccala e scrivi quanto hai pagato" : ""}.` : ""}</div>
+      ${strada}${esp}
       ${corpo}
       <div class="fcx-row uno"><button type="button" class="fcx-b si" data-no>Chiudi</button></div></div>`;
   document.body.appendChild(ov);
   const via = () => ov.remove();
+  const be = ov.querySelector("[data-esperto]");
+  if (be) be.onclick = async () => {
+    fhVibra(6);
+    const box = ov.querySelector(".fcx-eai");
+    be.disabled = true; be.innerHTML = `<ha-icon icon="mdi:timer-sand"></ha-icon>L'esperto sta guardando i numeri…`;
+    const r = await o.chiedi();
+    if (!ov.isConnected) return;
+    const vecchio = box.querySelector(".fcx-eait, .fcx-err");
+    if (vecchio) vecchio.remove();
+    box.insertAdjacentHTML("afterbegin", r && r.testo ? `<div class="fcx-eait">${o.fmt(r.testo)}<small>parere dell'AI delle ${fauHM(r.ora)}</small></div>`
+      : `<div class="fcx-err">${fhEsc((r && r.errore) || "L'esperto non ha risposto.")}</div>`);
+    be.disabled = false; be.innerHTML = `<ha-icon icon="mdi:robot-outline"></ha-icon>Chiedi di nuovo all'esperto`;
+  };
   ov.onclick = e => { if (e.target === ov) via(); };
   ov.querySelectorAll("[data-no]").forEach(b => b.onclick = via);
   ov.querySelectorAll("[data-u]").forEach(b => b.onclick = () => { fhVibra(6); via(); o.apri(b.dataset.u); });
@@ -22861,9 +22927,93 @@ class FaberAutoConsumi extends FaberAuto {
       motM, motY, motDal: mot ? Object.keys(mot).sort()[0] || null : null, haStato: !!st };
   }
   _ricDiario() {
-    const rc = this._ricCalcola();
+    const c = this._calcola();
+    const rc = c ? c.rc : this._ricCalcola();
     if (!rc || !rc.lista) return;
-    fauDiarioRic({ rc, puo: this._ricPuo(), apri: uid => this._ricApri(uid, true) });
+    const e = c ? this._ricEsperto(c) : null;
+    fauDiarioRic({ rc, e, km: r => this._ricKm(r, e), puo: this._ricPuo(), apri: uid => this._ricApri(uid, true),
+      fmt: t => this._testoAI(t), ai: this._espAI || null, chiedi: c && this._espScript() ? () => this._espChiedi(c) : null });
+  }
+  // 30/12/26: km fatti con una ricarica = kWh entrati in batteria ÷ consumo elettrico
+  _ricKm(r, e) {
+    if (!e || !e.el) return null;
+    const kb = r.kwh_vero != null ? r.kwh_vero / e.p : r.kwh_batt != null ? r.kwh_batt : r.kwhU / e.p;
+    return kb > 0 ? kb / e.el.v * 100 : null;
+  }
+  // Giudizio dei consumi fatto coi numeri (sempre lo stesso, senza AI): elettrico, benzina, convenienza delle ricariche, clima.
+  _ricEsperto(c) {
+    const f = (x, k) => this._num(x, k), p = 1 + (c.perd || 0) / 100;
+    const dich = c.kwh100;
+    // il consumo elettrico dell'auto vale solo se gli ultimi 50 km sono quasi tutti in elettrico
+    const mis = c.e50 != null && c.e50 > 5 && c.e50 < 40 && c.b50 != null && c.b50 < 2;
+    const el = mis ? { v: c.e50, da: "il tuo consumo in elettrico degli ultimi 50 km" } : dich ? { v: dich, da: "il consumo dichiarato" } : null;
+    const lt = c.lt, pb = c.pb ? c.pb.v : null;
+    const soglia = el && lt && pb ? pb * lt.v / (el.v * p) : null;
+    const G = [];
+    if (mis && dich) {
+      const q = c.e50 / dich;
+      G.push(q <= 1 ? { liv: "ok", tit: "Elettrico: consumi bene", txt: `${f(c.e50, 1)} kWh ogni 100 km negli ultimi 50 km, meno dei ${f(dich, 1)} dichiarati.` }
+        : q <= 1.15 ? { liv: "ok", tit: "Elettrico: nella norma", txt: `${f(c.e50, 1)} kWh ogni 100 km, poco sopra i ${f(dich, 1)} dichiarati: d'inverno è normale.` }
+        : { liv: "ko", tit: "Elettrico: consumi troppo", txt: `${f(c.e50, 1)} kWh ogni 100 km contro i ${f(dich, 1)} dichiarati (+${f((q - 1) * 100)}%). Di solito pesano clima e sedili caldi, velocità alta e partenze brusche.` });
+    } else if (c.e50 != null) {
+      G.push({ liv: "info", tit: "Elettrico: ancora da giudicare", txt: `negli ultimi 50 km hai usato anche la benzina (${f(c.b50, 1)} l/100 km): il consumo elettrico da solo non si vede. Si giudica dopo un tratto tutto in elettrico.` });
+    }
+    if (c.g7 && c.g7m) {
+      const cop = c.g7.map((v, i) => [v, c.g7m[i]]).filter(([v, m]) => v > 0 && m > 0);
+      if (cop.length) {
+        const a = cop.reduce((s, x) => s + x[0], 0) / cop.length, m = cop.reduce((s, x) => s + x[1], 0) / cop.length, d = (a / m - 1) * 100;
+        const nums = `${f(a, 1)} l/100 km in media nelle ultime ${cop.length} giornate dell'app BYD, le altre Atto 2 ${f(m, 1)}`;
+        G.push(d <= -3 ? { liv: "ok", tit: "Benzina: meglio delle altre Atto 2", txt: `${nums} (${f(-d)}% in meno).` }
+          : d <= 5 ? { liv: "ok", tit: "Benzina: nella media", txt: `${nums}.` }
+          : d <= 15 ? { liv: "warn", tit: "Benzina: un po' sopra la media", txt: `${nums} (+${f(d)}%). Col freddo e coi tragitti corti succede; usare di più l'elettrico la abbassa.` }
+          : { liv: "ko", tit: "Benzina: consumi troppo", txt: `${nums} (+${f(d)}%). Guarda se viaggi spesso con la batteria scarica o in modalità SAVE.` });
+      }
+    }
+    if (soglia != null) {
+      const L = (c.rc && c.rc.lista || []).filter(r => r.prezzoE != null);
+      const no = L.filter(r => r.prezzoE > soglia);
+      const dove = [];
+      if (c.pk) dove.push(`a casa (${f(c.pk.v, 2)} €/kWh) ${c.pk.v <= soglia ? "conviene" : "costa più della benzina"}`);
+      if (c.pc) dove.push(`alla colonnina (${f(c.pc.v, 2)} €/kWh) ${c.pc.v <= soglia ? "conviene" : "costa più della benzina"}`);
+      G.push({ liv: !L.length ? "info" : no.length ? "warn" : "ok",
+        tit: !L.length ? "Ricaricare conviene?" : no.length ? `${no.length} ${no.length === 1 ? "ricarica è costata" : "ricariche sono costate"} più della benzina` : "Le tue ricariche convengono",
+        txt: `Caricare conviene finché la corrente costa meno di circa ${f(soglia, 2)} €/kWh; sopra, a benzina spendi meno.${dove.length ? " Oggi: " + dove.join(", ") + "." : ""}` });
+    }
+    if (c.dist && c.dist[2] != null && c.dist[2] >= 15) G.push({ liv: "warn", tit: "Clima", txt: `negli ultimi 50 km il clima ha preso il ${f(c.dist[2])}% dell'energia: accenderlo prima di partire con l'auto in carica fa risparmiare batteria.` });
+    const n = c.rc && c.rc.sempre ? c.rc.sempre.n : 0;
+    if (n < 5) G.push({ liv: "info", tit: "Pochi dati", txt: `${n} ${n === 1 ? "ricarica" : "ricariche"} registrate: il giudizio diventa sicuro dopo qualche settimana.` });
+    return { el, dich, mis, lt, pb, soglia, p, G };
+  }
+  _espScript() {
+    const s = this._cfg.esperto || "script.faber_auto_esperto_ricariche";
+    return this._hass && this._hass.states[s] ? s : null;
+  }
+  _espDati(c) {
+    const e = this._ricEsperto(c), f = (x, k) => this._num(x, k);
+    const r = [this._riassunto(c), "", "DIARIO DELLE RICARICHE (dalla più recente):"];
+    c.rc.lista.forEach(x => {
+      const km = this._ricKm(x, e);
+      r.push(`- ${this._giorno(x.ini)}: ${x.dove === "casa" ? "a casa" : "fuori casa"}, batteria ${f(x.p0)}→${f(x.p1)}%, ${f(x.kwhU, 1)} kWh dalla presa, `
+        + (x.costo != null ? `${f(x.costo, 2)} euro${x.prezzoE != null ? ` (${f(x.prezzoE, 2)} euro/kWh${x.conf ? "" : ", prezzo provvisorio"})` : ""}` : "prezzo non messo")
+        + (km != null ? `, circa ${f(km)} km in elettrico` : "") + (km != null && e.lt && e.pb ? `, gli stessi km a benzina circa ${f(km * e.lt.v / 100 * e.pb, 2)} euro` : "") + ".");
+    });
+    if (e.el) r.push(`Consumo elettrico usato per i km: ${f(e.el.v, 1)} kWh/100 km (${e.el.da}); dichiarato ${f(e.dich, 1)}.`);
+    if (e.soglia != null) r.push(`Sotto ${f(e.soglia, 2)} euro/kWh caricare costa meno della benzina (benzina ${f(e.lt.v, 1)} l/100 km ${e.lt.da} × ${f(e.pb, 3)} euro/l, perdite di ricarica ${f(c.perd)}%).`);
+    e.G.forEach(g => r.push(`Giudizio già calcolato: ${g.tit}: ${g.txt}`));
+    return r.join("\n");
+  }
+  async _espChiedi(c) {
+    const sc = this._espScript();
+    if (!sc) return { errore: "L'esperto non c'è in Home Assistant." };
+    try {
+      const r = await this._hass.callWS({ type: "call_service", domain: "script", service: sc.replace(/^script\./, ""),
+        service_data: { dati: this._espDati(c) }, return_response: true });
+      const res = (r && r.response) || {};
+      if (res.testo) { this._espAI = { testo: res.testo, ora: Date.now() }; return this._espAI; }
+      return { errore: res.errore || "L'esperto non ha risposto." };
+    } catch (e) {
+      return { errore: "L'esperto non ha risposto" + (e && e.message ? " (" + e.message + ")" : "") + "." };
+    }
   }
   _ricApri(uid, daDiario) {
     const rc = this._ricCalcola();
@@ -23070,7 +23220,8 @@ class FaberAutoConsumi extends FaberAuto {
     const stS = x => this._hass.states[pre + x];
     c.bInfo = pre ? { n: stS("_distributori_zona"), min: stS("_minimo_zona"), del: stS("_prezzi_del") } : null;
     // Costo a km. Benzina: consumo vero (ultimi 50 km, se no di sempre).
-    c.lt = c.b50 != null && c.b50 > 0 ? { v: c.b50, da: "ultimi 50 km" } : c.bS != null && c.bS > 0 ? { v: c.bS, da: "da sempre" } : null;
+    // 30/12/26: sotto 3,5 l/100 km gli ultimi 50 km sono quasi tutti in elettrico (es. 1,4): non è il consumo a benzina, si usa quello di sempre
+    c.lt = c.b50 != null && c.b50 >= 3.5 ? { v: c.b50, da: "ultimi 50 km" } : c.bS != null && c.bS > 0 ? { v: c.bS, da: "da sempre" } : c.b50 != null && c.b50 > 0 ? { v: c.b50, da: "ultimi 50 km" } : null;
     c.costoB = c.lt && c.pb ? c.lt.v * c.pb.v / 100 : null;
     // Elettrico: i kWh/100 km di un viaggio in elettrico l'auto non li dà a parte
     // (quelli dei 50 km sono misti col motore): stima dal dato dichiarato.
