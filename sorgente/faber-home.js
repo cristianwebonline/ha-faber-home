@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.202.0";
+const FH_VERSION = "0.203.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21350,7 +21350,7 @@ const FAU_CHIAVI = {
 // backdrop-filter/overflow che le intrappolino, e il ridisegno della card non le cancella.
 const FAUG_CSS = `
 .fcx-scrim{position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;
-  padding:18px;box-sizing:border-box;animation:fcxIn .16s ease-out;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
+  padding:max(18px,env(safe-area-inset-top)) 18px max(18px,env(safe-area-inset-bottom));box-sizing:border-box;animation:fcxIn .16s ease-out;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif}
 @keyframes fcxIn{from{opacity:0}to{opacity:1}}
 .fcx-box{width:100%;max-width:380px;box-sizing:border-box;padding:22px 18px 16px;border-radius:26px;background:#1c222d;color:#eef3f8;
   border:1px solid rgba(255,255,255,.12);box-shadow:0 24px 60px rgba(0,0,0,.5);display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center}
@@ -21410,6 +21410,7 @@ const FAUG_CSS = `
 .fcx-conf[hidden],.fcx-canc[hidden]{display:none}
 .fcx-box.diario{max-width:520px}
 .fcx-dtesta{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.fcx-box.ric .fcx-dtesta{position:sticky;top:-22px;z-index:3;margin:-22px -18px 0;padding:14px 12px 10px 18px;background:#1c222d;border-radius:26px 26px 0 0}
 .fcx-x{flex:0 0 auto;width:44px;height:44px;border-radius:50%;border:0;background:rgba(255,255,255,.1);color:#eef3f8;display:flex;align-items:center;justify-content:center;cursor:pointer}
 .fcx-x ha-icon{--mdc-icon-size:22px}
 .fcx-dtot{display:grid;grid-template-columns:1fr 1fr;gap:8px}
@@ -21694,7 +21695,7 @@ function fauRicarica(o) {
     try { await o.cancella(); via(); fhVibra(12); }
     catch (e) { b.disabled = false; b.textContent = "Cancella"; err.textContent = "Non cancellata" + (e && e.message ? ": " + e.message : "") + "."; }
   };
-  if (!r.conf) setTimeout(() => { try { inV.focus(); inV.select(); } catch (e) {} }, 60);
+  // niente fuoco automatico: la tastiera del telefono faceva scorrere via la X (0.203.0)
 }
 // Diario delle ricariche (30/12/26): tutte le ricariche, mese per mese, coi totali (kWh e €) in cima e per mese.
 // o.rc = FaberAutoConsumi._ricCalcola(), o.apri(uid) = apre la finestrella della ricarica, o.puo = si può toccare.
