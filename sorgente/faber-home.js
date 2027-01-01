@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.200.0";
+const FH_VERSION = "0.201.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -23089,10 +23089,7 @@ class FaberAutoConsumi extends FaberAuto {
     const vuota = !L.length ? `<div class="fac-c" style="--c:#4ade80"><div class="tit"><ha-icon icon="mdi:ev-station"></ha-icon>Ricariche</div><b>Nessuna</b><span>non c'è ancora nessuna ricarica registrata: la prossima la vede da sola.</span></div>` : "";
     const S = rc.sempre;
     const diario = L.length ? `<button type="button" class="fac-rdia" data-ricdiario aria-label="Apri il diario delle ricariche">
-      <ha-icon icon="mdi:notebook-outline"></ha-icon><span><b>Diario delle ricariche</b><small>${S.n} ${S.n === 1 ? "ricarica" : "ricariche"} · ${f(S.kwh, 1)} kWh · ${fhEur(S.eur)} in tutto</small></span>
-      <ha-icon class="fr" icon="mdi:chevron-right"></ha-icon></button>
-      <button type="button" class="fac-rdia" data-ricelenco aria-label="Vedi tutte le ricariche">
-      <ha-icon icon="mdi:format-list-bulleted"></ha-icon><span><b>Vedi tutte le ricariche</b><small>data, kWh, costo · totale ${fhEur(S.eur)}</small></span>
+      <ha-icon icon="mdi:notebook-outline"></ha-icon><span><b>Diario delle ricariche</b><small>${S.n} ${S.n === 1 ? "ricarica" : "ricariche"} · ${f(S.kwh, 1)} kWh · ${fhEur(S.eur)} in tutto · data e costo di ognuna</small></span>
       <ha-icon class="fr" icon="mdi:chevron-right"></ha-icon></button>` : "";
     return `<div class="fau-sez"><h4>Ricariche</h4>${inCorso}${diario}${ult}${vuota}${altre ? `<div class="fac-rl">${altre}</div>` : ""}${piu}${tot}${mot}${nota}</div>`;
   }
@@ -23519,9 +23516,8 @@ class FaberAutoConsumi extends FaberAuto {
     if (bp) bp.addEventListener("click", () => { fhVibra(6); this._apriPrezzoCol(); });
     this.querySelectorAll("[data-ric]").forEach(x => x.addEventListener("click", () => { fhVibra(6); this._ricApri(x.dataset.ric); }));
     const bdia = this.querySelector("[data-ricdiario]");
-    if (bdia) bdia.addEventListener("click", () => { fhVibra(6); this._ricDiario(); });
-    const bel = this.querySelector("[data-ricelenco]");
-    if (bel) bel.addEventListener("click", () => { fhVibra(6); this._ricDiario(true); });
+    // 01/01/27: un tasto solo (prima c'era anche «Vedi tutte le ricariche», uguale): apre il diario già sull'elenco.
+    if (bdia) bdia.addEventListener("click", () => { fhVibra(6); this._ricDiario(true); });
     const bt = this.querySelector("[data-rictutte]");
     if (bt) bt.addEventListener("click", () => { fhVibra(6); this._ricTutte = !this._ricTutte; this._firma = ""; this._update(); });
     this.querySelectorAll("[data-bvista]").forEach(x => x.addEventListener("click", () => {
