@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.203.0";
+const FH_VERSION = "0.204.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21929,6 +21929,162 @@ function fauFoto(src, cls, riserva) {
   return `<img class="fau-foto ${cls}" src="${fhEsc(src)}" alt="" draggable="false" data-riserva="${riserva}">`;
 }
 
+// ----------------------------------------------------------- scena viva (01/01/27)
+// Cielo dietro la foto dell'auto: giorno / alba-tramonto / notte dal sole di HA, tempo dal
+// meteo di casa. I fari sono DISEGNATI (l'auto non dice a HA se li ha accesi): si accendono
+// al buio o con pioggia, neve, temporale, nebbia. Opzione `scena` della card, senza = come prima.
+const FSC_METEO = { sunny: "sereno", "clear-night": "sereno", partlycloudy: "poco", cloudy: "nuvole",
+  exceptional: "nuvole", rainy: "pioggia", pouring: "forte", lightning: "temporale", "lightning-rainy": "temporale",
+  snowy: "neve", "snowy-rainy": "neve", hail: "neve", fog: "nebbia", windy: "vento", "windy-variant": "vento" };
+const FSC_NOME = { sereno: "sereno", poco: "poco nuvoloso", nuvole: "nuvoloso", pioggia: "pioggia", forte: "pioggia forte",
+  temporale: "temporale", neve: "neve", nebbia: "nebbia", vento: "vento" };
+const FSC_BRUTTO = ["pioggia", "forte", "temporale", "neve", "nebbia"];
+function fscCielo(sc, hass) {
+  if (!sc || !hass) return null;
+  const st = hass.states, so = st[sc.sole || "sun.sun"], me = st[sc.meteo || "weather.home"];
+  const el = so ? parseFloat(so.attributes.elevation) : NaN;
+  let g, al = false;
+  if (isFinite(el)) { g = el > 6 ? "giorno" : el > -6 ? "sera" : "notte"; al = !!so.attributes.rising; }
+  else if (so) g = so.state === "above_horizon" ? "giorno" : "notte";
+  else { const h = new Date().getHours(); g = h >= 7 && h < 18 ? "giorno" : "notte"; }
+  const m = me ? (FSC_METEO[me.state] || null) : null;
+  const t = me && isFinite(parseFloat(me.attributes.temperature)) ? Math.round(parseFloat(me.attributes.temperature)) : null;
+  return { g, al, m, t, fari: g !== "giorno" || FSC_BRUTTO.includes(m) };
+}
+// Numeri «a caso» ma sempre uguali (niente salti a ogni ridisegno).
+function fscPioggia(n, cls, dur, var_) {
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    const x = (i * 37 + 11) % 100, dl = ((i * 53) % 97) / 97, du = dur * (0.8 + ((i * 29) % 41) / 100);
+    s += `<i class="${cls}" style="left:${x}%;animation-duration:${du.toFixed(2)}s;animation-delay:-${(dl * du * (var_ || 1)).toFixed(2)}s"></i>`;
+  }
+  return s;
+}
+function fscLuci(c, fari, dietro, mini) {
+  if (!c || !c.fari) return "";
+  const p = a => Array.isArray(a) ? a.filter(x => Array.isArray(x) && x.length === 2 && isFinite(x[0]) && isFinite(x[1])) : [];
+  const f = p(fari), r = p(dietro);
+  let s = f.map(([x, y]) => `<span class="fsc-faro${mini ? " mini" : ""}" style="left:${x}%;top:${y}%"></span>`).join("")
+    + r.map(([x, y]) => `<span class="fsc-rosso${mini ? " mini" : ""}" style="left:${x}%;top:${y}%"></span>`).join("");
+  if (!mini && f.length) {
+    const xs = f.map(v => v[0]), a = Math.max(0, Math.min(...xs) - 14), b = Math.min(100, Math.max(...xs) + 14);
+    s = `<span class="fsc-pozza" style="left:${a}%;width:${b - a}%"></span>` + s;
+  }
+  return s;
+}
+function fscScena(c, auto, lbl) {
+  const m = c.m, n = c.g === "notte", scuro = FSC_BRUTTO.includes(m) || m === "nuvole";
+  const astro = c.g === "giorno" ? (!scuro ? `<span class="fsc-sole"></span>` : "")
+    : n ? (m !== "forte" && m !== "temporale" && m !== "nebbia" ? `<span class="fsc-luna"></span>` : "")
+    : (!scuro ? `<span class="fsc-sole basso"></span>` : "");
+  const stelle = n && !scuro ? fscPioggia(16, "fsc-st", 3.2) : "";
+  const nv = m === "poco" || m === "vento" ? 2 : m && m !== "sereno" && m !== "nebbia" ? 3 : 0;
+  let nuvole = "";
+  for (let i = 0; i < nv; i++) nuvole += `<span class="fsc-nw" style="top:${[6, 20, 12][i]}%;animation-duration:${[70, 95, 82][i] / (m === "vento" ? 3 : 1)}s;animation-delay:-${[10, 52, 33][i]}s"><span class="fsc-nv${scuro ? " scura" : ""}" style="transform:scale(${[1, .75, .9][i]})"></span></span>`;
+  const nebbia = m === "nebbia" ? `<span class="fsc-neb"></span><span class="fsc-neb b"></span>` : "";
+  const davanti = m === "pioggia" ? fscPioggia(18, "fsc-gc", .75) : m === "forte" || m === "temporale" ? fscPioggia(34, "fsc-gc", .55)
+    : m === "neve" ? fscPioggia(22, "fsc-fi", 6) : "";
+  return `<div class="fau-scena sc" data-g="${c.g}" data-al="${c.al ? 1 : 0}" data-m="${m || "x"}">
+    <div class="fsc-fondo">${stelle}${astro}${nuvole}${m === "temporale" ? `<span class="fsc-lampo"></span>` : ""}<span class="fsc-suolo"></span></div>
+    <div class="fsc-auto">${auto}</div>
+    <div class="fsc-davanti">${davanti}${nebbia}</div>
+    <div class="fsc-lbl">${lbl}</div></div>`;
+}
+const FSC_CSS = `
+  .fau-scena.sc{position:relative;display:block;border-radius:22px;overflow:hidden;padding:34px 10px 10px;isolation:isolate;
+    min-height:150px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+  .fsc-fondo,.fsc-davanti{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+  .fsc-fondo{z-index:0;background:linear-gradient(180deg,#4f9be6 0%,#8cc3f2 55%,#cfe6fb 100%);transition:background .8s}
+  .fsc-davanti{z-index:3}
+  .sc[data-m="poco"] .fsc-fondo,.sc[data-m="vento"] .fsc-fondo{background:linear-gradient(180deg,#5e9fdc 0%,#9cc8ee 60%,#d6e8f8 100%)}
+  .sc[data-m="nuvole"] .fsc-fondo{background:linear-gradient(180deg,#7f8ea1 0%,#a9b5c3 60%,#ccd4dd 100%)}
+  .sc[data-m="pioggia"] .fsc-fondo,.sc[data-m="forte"] .fsc-fondo{background:linear-gradient(180deg,#5d6b7c 0%,#808d9c 60%,#a3adb9 100%)}
+  .sc[data-m="temporale"] .fsc-fondo{background:linear-gradient(180deg,#38414e 0%,#58626f 60%,#7a838e 100%)}
+  .sc[data-m="neve"] .fsc-fondo{background:linear-gradient(180deg,#9aa8b8 0%,#c3ccd6 60%,#e7ecf1 100%)}
+  .sc[data-m="nebbia"] .fsc-fondo{background:linear-gradient(180deg,#a7b0ba 0%,#c8ced4 60%,#dde1e5 100%)}
+  .sc[data-g="sera"] .fsc-fondo{background:linear-gradient(180deg,#25335e 0%,#7a5f86 45%,#e08a5f 85%,#f2b076 100%)}
+  .sc[data-g="sera"][data-al="1"] .fsc-fondo{background:linear-gradient(180deg,#3a4f86 0%,#9c86a8 45%,#f0a782 85%,#f8cf95 100%)}
+  .sc[data-g="sera"][data-m="nuvole"] .fsc-fondo,.sc[data-g="sera"][data-m="pioggia"] .fsc-fondo,.sc[data-g="sera"][data-m="forte"] .fsc-fondo,
+  .sc[data-g="sera"][data-m="temporale"] .fsc-fondo,.sc[data-g="sera"][data-m="neve"] .fsc-fondo,.sc[data-g="sera"][data-m="nebbia"] .fsc-fondo{
+    background:linear-gradient(180deg,#2c3346 0%,#4f4d5e 55%,#7d6461 100%)}
+  .sc[data-g="notte"] .fsc-fondo{background:linear-gradient(180deg,#040916 0%,#0c1a36 60%,#18284a 100%)}
+  .sc[data-g="notte"][data-m="nuvole"] .fsc-fondo,.sc[data-g="notte"][data-m="pioggia"] .fsc-fondo,.sc[data-g="notte"][data-m="forte"] .fsc-fondo,
+  .sc[data-g="notte"][data-m="temporale"] .fsc-fondo,.sc[data-g="notte"][data-m="nebbia"] .fsc-fondo{background:linear-gradient(180deg,#0b0f18 0%,#1a212d 60%,#2a323f 100%)}
+  .sc[data-g="notte"][data-m="neve"] .fsc-fondo{background:linear-gradient(180deg,#141b28 0%,#2a3446 60%,#46526a 100%)}
+  .fsc-suolo{position:absolute;left:0;right:0;bottom:0;height:24%;background:linear-gradient(180deg,rgba(40,48,58,.0),rgba(40,48,58,.55))}
+  .sc[data-g="notte"] .fsc-suolo,.sc[data-g="sera"] .fsc-suolo{background:linear-gradient(180deg,rgba(0,0,0,0),rgba(0,0,0,.55))}
+  .sc[data-m="pioggia"] .fsc-suolo,.sc[data-m="forte"] .fsc-suolo,.sc[data-m="temporale"] .fsc-suolo{
+    background:linear-gradient(180deg,rgba(0,0,0,0),rgba(20,28,40,.6)),repeating-linear-gradient(90deg,rgba(255,255,255,.05) 0 18px,transparent 18px 40px)}
+  .sc[data-m="neve"] .fsc-suolo{background:linear-gradient(180deg,rgba(255,255,255,0),rgba(245,248,252,.85))}
+  .fsc-sole{position:absolute;right:9%;top:12%;width:44px;height:44px;border-radius:50%;
+    background:radial-gradient(circle,#fff7c2 0 35%,#ffd24a 60%,#ffb01f 100%);box-shadow:0 0 22px 8px rgba(255,214,90,.55),0 0 60px 24px rgba(255,220,120,.25)}
+  .fsc-sole::before{content:"";position:absolute;inset:-18px;border-radius:50%;
+    background:repeating-conic-gradient(rgba(255,226,120,.35) 0 6deg,transparent 6deg 30deg);
+    -webkit-mask:radial-gradient(circle,transparent 0 45%,#000 46% 70%,transparent 71%);mask:radial-gradient(circle,transparent 0 45%,#000 46% 70%,transparent 71%);
+    animation:fscGira 40s linear infinite}
+  .fsc-sole.basso{top:10%;right:7%;width:48px;height:48px;background:radial-gradient(circle,#fff0c0 0 30%,#ffb35c 65%,#ff7f3f 100%);
+    box-shadow:0 0 26px 10px rgba(255,150,80,.5)}
+  .fsc-sole.basso::before{display:none}
+  .fsc-luna{position:absolute;right:11%;top:12%;width:30px;height:30px;border-radius:50%;box-shadow:9px -5px 0 0 #f3efd9;
+    filter:drop-shadow(0 0 8px rgba(243,239,217,.55))}
+  .fsc-st{position:absolute;top:0;width:2px;height:2px;border-radius:50%;background:#fff;opacity:.8;animation:fscBrilla 3s ease-in-out infinite}
+  .fsc-st:nth-child(3n){top:8%}.fsc-st:nth-child(3n+1){top:18%}.fsc-st:nth-child(3n+2){top:30%}.fsc-st:nth-child(4n){top:42%}
+  .fsc-nw{position:absolute;left:0;width:100%;height:60px;animation:fscNuvola 80s linear infinite}
+  .fsc-nv{position:absolute;left:0;top:14px;width:96px;height:28px;border-radius:999px;background:rgba(255,255,255,.88);transform-origin:left top}
+  .fsc-nv::before,.fsc-nv::after{content:"";position:absolute;border-radius:50%;background:inherit}
+  .fsc-nv::before{width:44px;height:44px;left:14px;top:-22px}
+  .fsc-nv::after{width:34px;height:34px;left:48px;top:-15px}
+  .fsc-nv.scura{background:rgba(120,132,148,.9)}
+  .sc[data-g="notte"] .fsc-nv{background:rgba(70,80,98,.75)}
+  .sc[data-g="notte"] .fsc-nv.scura{background:rgba(48,56,70,.9)}
+  .sc[data-g="sera"] .fsc-nv{background:rgba(236,196,186,.8)}
+  .sc[data-g="sera"] .fsc-nv.scura{background:rgba(96,88,104,.9)}
+  .fsc-lampo{position:absolute;inset:0;background:rgba(235,240,255,.9);opacity:0;animation:fscLampo 7s linear infinite}
+  .fsc-gc{position:absolute;top:0;width:1.5px;height:100%;
+    background:linear-gradient(180deg,rgba(215,230,250,.85) 0 7%,transparent 7%);animation:fscCade .7s linear infinite}
+  .sc[data-g="giorno"] .fsc-gc{background:linear-gradient(180deg,rgba(235,242,252,.95) 0 7%,transparent 7%)}
+  .fsc-fi{position:absolute;top:0;width:10px;height:100%;background:radial-gradient(circle at 50% 2%,#fff 0 2.6px,transparent 3.2px);
+    animation:fscNeve 6s linear infinite}
+  .fsc-neb{position:absolute;left:-50%;width:200%;height:40%;bottom:8%;background:linear-gradient(180deg,transparent,rgba(235,238,242,.55),transparent);
+    filter:blur(6px);animation:fscNebbia 26s ease-in-out infinite alternate}
+  .fsc-neb.b{bottom:42%;height:30%;opacity:.7;animation-duration:34s;animation-direction:alternate-reverse}
+  .sc[data-g="notte"] .fsc-neb{background:linear-gradient(180deg,transparent,rgba(150,160,175,.35),transparent)}
+  .fsc-auto{position:relative;z-index:2;width:100%;max-width:440px;margin:0 auto}
+  .fsc-auto img.fau-lato,.fsc-auto svg.fau-lato{width:100%;max-width:none;max-height:none;height:auto;display:block}
+  .fsc-faro{position:absolute;width:0;height:0;z-index:2;animation:fscAccende .9s ease-out both}
+  .fsc-faro::before{content:"";position:absolute;left:-6px;top:-6px;width:12px;height:12px;border-radius:50%;background:#fff;
+    box-shadow:0 0 6px 3px #fff,0 0 20px 10px rgba(210,230,255,.75),0 0 46px 22px rgba(190,215,255,.35)}
+  .fsc-faro::after{content:"";position:absolute;left:-60px;top:-24px;width:120px;height:48px;border-radius:50%;
+    background:radial-gradient(closest-side,rgba(225,238,255,.45),transparent)}
+  .fsc-rosso{position:absolute;width:0;height:0;z-index:2;animation:fscAccende .9s ease-out both}
+  .fsc-rosso::before{content:"";position:absolute;left:-5px;top:-4px;width:10px;height:8px;border-radius:40%;background:#ff3b3b;
+    box-shadow:0 0 6px 3px rgba(255,50,50,.9),0 0 20px 8px rgba(255,40,40,.45)}
+  .fsc-faro.mini::before{left:-2.5px;top:-2.5px;width:5px;height:5px;box-shadow:0 0 3px 2px #fff,0 0 9px 5px rgba(200,225,255,.6)}
+  .fsc-faro.mini::after{display:none}
+  .fsc-rosso.mini::before{left:-2px;top:-2px;width:4px;height:4px;box-shadow:0 0 3px 2px rgba(255,50,50,.9),0 0 8px 4px rgba(255,40,40,.4)}
+  .fsc-pozza{position:absolute;top:86%;height:22%;z-index:1;border-radius:50%;pointer-events:none;
+    background:radial-gradient(closest-side,rgba(215,232,255,.38),transparent);animation:fscAccende 1.2s ease-out both}
+  .sc[data-g="giorno"] .fsc-pozza{opacity:.5}
+  .fsc-lbl{position:absolute;left:10px;top:9px;z-index:4;display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:999px;
+    background:rgba(0,0,0,.32);color:#fff;font-size:11px;font-weight:800;line-height:1.2;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);
+    max-width:calc(100% - 20px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fsc-lbl ha-icon{--mdc-icon-size:15px;flex:0 0 auto}
+  .fau-mwrap{position:relative;display:inline-block;line-height:0}
+  @keyframes fscGira{to{transform:rotate(360deg)}}
+  @keyframes fscBrilla{0%,100%{opacity:.85}50%{opacity:.2}}
+  @keyframes fscNuvola{from{transform:translateX(-110px)}to{transform:translateX(100%)}}
+  @keyframes fscCade{from{transform:translate(0,-12%) rotate(8deg)}to{transform:translate(-14px,100%) rotate(8deg)}}
+  @keyframes fscNeve{0%{transform:translate(0,-6%)}50%{transform:translate(9px,47%)}100%{transform:translate(-4px,100%)}}
+  @keyframes fscNebbia{from{transform:translateX(-8%)}to{transform:translateX(8%)}}
+  @keyframes fscLampo{0%,90%,94%,100%{opacity:0}91%{opacity:.85}92%{opacity:.1}93%{opacity:.6}}
+  @keyframes fscAccende{from{opacity:0}to{opacity:1}}
+  @media (prefers-reduced-motion:reduce){
+    .fsc-sole::before,.fsc-st,.fsc-nw,.fsc-gc,.fsc-fi,.fsc-neb,.fsc-lampo,.fsc-faro,.fsc-rosso,.fsc-pozza{animation:none}
+    .fsc-nw:nth-child(odd){transform:translateX(12%)}.fsc-nw:nth-child(even){transform:translateX(55%)}
+    .fsc-gc{transform:translateY(30%) rotate(8deg)}.fsc-fi{transform:translateY(40%)}
+  }
+`;
+
 // L'auto vista dall'alto, muso in alto, per le gomme.
 function fauPianta() {
   return `<svg class="fau-pianta" viewBox="0 0 120 220" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -22124,7 +22280,7 @@ class FaberAuto extends HTMLElement {
   }
   setConfig(c) {
     this._cfg = Object.assign({ name: "", entity: "", compatta: false, pagina: "auto", entita: null,
-      immagine_lato: "", immagine_alto: "", immagine_fronte: "", comandi: null, mappa: null }, c || {});
+      immagine_lato: "", immagine_alto: "", immagine_fronte: "", comandi: null, mappa: null, scena: null }, c || {});
     this._built = false;
     this._fotoKo = {};
     if (!this._ascoltaFoto) {
@@ -22139,6 +22295,9 @@ class FaberAuto extends HTMLElement {
         t.innerHTML = r === "pianta" ? fauPianta() : fauLato(r, r === "fau-lato" && carica);
         const lampo = r === "fau-lato" ? this.querySelector(".fau-lampo-f") : null;
         if (lampo) lampo.remove();
+        // Senza la foto i fari disegnati cadrebbero nel posto sbagliato: via.
+        const wr = im.closest(".fsc-auto,.fau-mwrap");
+        if (wr) wr.querySelectorAll(".fsc-faro,.fsc-rosso,.fsc-pozza").forEach(x => x.remove());
         im.replaceWith(t.content.firstElementChild);
       }, true);
     }
@@ -22228,6 +22387,8 @@ class FaberAuto extends HTMLElement {
     d.niente = d.bat == null && d.aut == null && d.benz == null;
     d.aperta = d.chiusa === false || d.porte === true || d.fin === true;
     d.tono = d.niente ? "grigio" : d.carica ? "verde" : d.aperta || d.perdita || d.gomme.some(g => g.male) ? "arancio" : "blu";
+    const ci = fscCielo(this._cfg && this._cfg.scena, this._hass);
+    if (ci) d.cielo = ci;
     return d;
   }
 
@@ -22259,7 +22420,7 @@ class FaberAuto extends HTMLElement {
   _disegnaTessera(d) {
     if (!this._built) {
       this._built = true;
-      this.innerHTML = `<style>${FHT_CSS}${FAU_CSS}</style>
+      this.innerHTML = `<style>${FHT_CSS}${FAU_CSS}${FSC_CSS}</style>
         <div class="fht tap" data-card>
           <div class="fht-top"><span data-auto></span><span class="fht-pill" data-pill></span></div>
           <div class="fht-testo"><div class="fht-title" data-titolo></div>
@@ -22271,10 +22432,12 @@ class FaberAuto extends HTMLElement {
     card.dataset.tono = d.tono;
     const fl = this._img("immagine_lato");
     const auto = this.querySelector("[data-auto]");
-    const vuole = fl ? "f:" + fl : "d:" + (d.carica === true);
+    const sc = this._cfg.scena || {}, fariM = fl && d.cielo && d.cielo.fari;
+    const vuole = (fl ? "f:" + fl : "d:" + (d.carica === true)) + (fariM ? ":fari" : "");
     if (auto.dataset.v !== vuole) {
       auto.dataset.v = vuole;
-      auto.innerHTML = fl ? fauFoto(fl, "fau-mini", "fau-mini") : fauLato("fau-mini", d.carica === true);
+      auto.innerHTML = fl ? `<span class="fau-mwrap">${fauFoto(fl, "fau-mini", "fau-mini")}${fariM ? fscLuci(d.cielo, sc.fari_lato, sc.dietro_lato, true) : ""}</span>`
+        : fauLato("fau-mini", d.carica === true);
     }
     this.querySelector("[data-titolo]").textContent = this._nome();
     this.querySelector("[data-stato]").textContent = d.niente ? "I dati non arrivano"
@@ -22392,19 +22555,29 @@ class FaberAuto extends HTMLElement {
           <div class="fau-gcol dx">${gomma(g.ad, "davanti").replace('class="fau-g', `style="--y:${ru[0]}%" class="fau-g`)}${gomma(g.pd, "dietro").replace('class="fau-g', `style="--y:${ru[1]}%" class="fau-g`)}</div>
         </div><div class="fau-nota">${notaGomme}</div></div>` : "";
     const fs = this._img("immagine_fronte") || this._img("immagine_lato");
-    const scena = fs ? fauFoto(fs, "fau-lato", "fau-lato")
+    let scena = fs ? fauFoto(fs, "fau-lato", "fau-lato")
       + (d.carica === true ? `<span class="fau-lampo-f"><ha-icon icon="mdi:lightning-bolt"></ha-icon></span>` : "")
       : fauLato("fau-lato", d.carica === true);
-    this.innerHTML = `<style>${FAU_CSS}</style>
+    const ci = d.cielo;
+    if (ci) {
+      // Scena viva: fari sulla foto grande (davanti) o su quella di fianco se è quella.
+      const sc = this._cfg.scena || {}, diFianco = !this._img("immagine_fronte") && !!this._img("immagine_lato");
+      const luci = fs ? fscLuci(ci, diFianco ? sc.fari_lato : sc.fari, diFianco ? sc.dietro_lato : sc.dietro, false) : "";
+      const ic = ci.g === "notte" ? "mdi:weather-night" : ci.g === "sera" ? "mdi:weather-sunset" : "mdi:white-balance-sunny";
+      const tempo = ci.m ? FSC_NOME[ci.m] + " a casa" : "meteo di casa non arriva";
+      const lbl = `<ha-icon icon="${ic}"></ha-icon>${ci.g === "giorno" ? "Giorno" : ci.g === "notte" ? "Notte" : ci.al ? "Alba" : "Tramonto"} · ${tempo}${ci.t != null ? " · " + ci.t + " °C" : ""}`;
+      scena = fscScena(ci, scena + luci, lbl);
+    } else scena = `<div class="fau-scena">${scena}</div>`;
+    this.innerHTML = `<style>${FAU_CSS}${ci ? FSC_CSS : ""}</style>
       <div class="fau" data-tono="${d.tono}">
         <div class="fau-testa"><div><div class="fau-nome">${fhEsc(this._nome())}</div>
           <div class="fau-agg">${agg.join(" · ")}</div>${this._tempHTML(d)}
           ${this._aggHTML(d)}
           ${this._mappaCfg() ? `<button type="button" class="fau-dovebtn" data-fau-mappa><ha-icon icon="mdi:map-marker-radius"></ha-icon>Dov'è l'auto</button>` : ""}</div>${pill}</div>
-        <div class="fau-alto"><div class="fau-scena">${scena}</div>${energia}</div>
+        <div class="fau-alto">${scena}${energia}</div>
         ${this._cmdHTML(d)}
         <div class="fau-basso"><div class="fau-sez"><h4>Stato</h4>${griglia}</div>${gommeFoto || gomme}</div>
-        <div class="fau-nota">${this._cmdCfg() ? "Gli altri comandi (luci, clacson, sedili…) restano nell'app BYD. Quello che accendi dall'app BYD qui si vede alla lettura dopo (ogni 30 minuti) o con «Aggiorna adesso»." : "Solo da guardare: i comandi dell'auto restano nell'app BYD."}${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}</div>
+        <div class="fau-nota">${this._cmdCfg() ? "Gli altri comandi (luci, clacson, sedili…) restano nell'app BYD. Quello che accendi dall'app BYD qui si vede alla lettura dopo (ogni 30 minuti) o con «Aggiorna adesso»." : "Solo da guardare: i comandi dell'auto restano nell'app BYD."}${d.autEstima ? " L'autonomia in elettrico è una stima (totale meno benzina): l'auto non la manda." : ""}${ci ? " Il cielo segue il sole e il meteo di casa; i fari sulla foto sono disegnati (si accendono al buio o col brutto tempo): l'auto non dice a Home Assistant se li ha accesi davvero." : ""}</div>
       </div>`;
     this.querySelectorAll(".fau-box[data-k]").forEach(b => b.addEventListener("click", () => {
       if (b.dataset.k === "posizione" && this._mappaCfg()) { fhVibra(8); fauMappaGrande(this); return; }
