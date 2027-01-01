@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.199.0";
+const FH_VERSION = "0.200.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21437,6 +21437,11 @@ button.fcx-dr:active{opacity:.6}
 .fcx-dsez{display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:16px;background:rgba(255,255,255,.05)}
 .fcx-dst{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:900;text-transform:uppercase;letter-spacing:.05em;color:rgba(238,243,248,.8)}
 .fcx-dst ha-icon{--mdc-icon-size:18px;color:#7ee2a8}
+.fcx-delenco{padding:12px 8px;scroll-margin-top:8px}
+.fcx-delenco .fcx-dst{padding:0 4px}
+.fcx-dhead{display:flex;justify-content:space-between;gap:8px;padding:0 12px;font-size:11px;font-weight:850;text-transform:uppercase;letter-spacing:.05em;color:rgba(238,243,248,.5)}
+.fcx-dfine{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:11px 12px;border-radius:14px;background:rgba(74,222,128,.12);font-size:14px;font-weight:850}
+.fcx-dfine b{font-size:17px;font-weight:900;color:#7ee2a8}
 .fcx-dver{display:flex;gap:8px;align-items:flex-start;padding:10px 12px;border-radius:12px;font-size:13.5px;font-weight:700;line-height:1.4}
 .fcx-dver.ok{background:rgba(74,222,128,.14)}
 .fcx-dver.ko{background:rgba(255,176,32,.16)}
@@ -21722,13 +21727,19 @@ function fauDiarioRic(o) {
     const dove = r.dove === "casa" ? "Casa" : r.nome || r.zona || "Fuori casa";
     const km = kmDi(r);
     const corpo = `<span class="ic"><ha-icon icon="${r.dove === "casa" ? "mdi:home-lightning-bolt" : "mdi:ev-station"}"></ha-icon></span>
-      <span class="t"><b>${fhEsc(g)} · ${fauHM(r.ini)}</b><small>${fhEsc(dove)} · ${f(r.p0)}→${f(r.p1)}%${km != null ? ` · ~${f(km)} km` : ""}</small></span>
+      <span class="t"><b>${fhEsc(g)} · ${fauHM(r.ini)}</b><small>${fhEsc(dove)}${r.prezzoE != null ? " · " + f(r.prezzoE, 2) + " €/kWh" : ""} · ${f(r.p0)}→${f(r.p1)}%${km != null ? ` · ~${f(km)} km` : ""}</small></span>
       <span class="n"><b class="${r.conf ? "" : "da"}">${r.costo != null ? (r.conf ? "" : "~") + fhEur(r.costo) : "da mettere"}</b>
-        <small>${f(r.kwhU, 1)} kWh${r.prezzoE != null ? " · " + f(r.prezzoE, 2) + " €/kWh" : ""}</small></span>`;
+        <small>${f(r.kwhU, 1)} kWh</small></span>`;
     return o.puo ? `<button type="button" class="fcx-dr" data-u="${fhEsc(r.uid)}">${corpo}</button>` : `<div class="fcx-dr">${corpo}</div>`;
   };
-  const corpo = L.length ? mesi.map(m => `<div class="fcx-dm"><div class="fcx-dmt"><span>${fhEsc(m.nome.charAt(0).toUpperCase() + m.nome.slice(1))}</span>
-      <span>${m.n} ${m.n === 1 ? "ricarica" : "ricariche"} · ${f(m.kwh, 1)} kWh · <b>${fhEur(m.eur)}</b></span></div>${m.righe.map(riga).join("")}</div>`).join("")
+  // 01/01/27: «Tutte le ricariche» subito dopo i totali (prima era in fondo, sotto l'esperto, e non si vedeva):
+  // intestazione Quando / kWh e costo, mese per mese, riga del totale in fondo.
+  const corpo = L.length ? `<div class="fcx-dsez fcx-delenco" id="fcx-elenco"><div class="fcx-dst"><ha-icon icon="mdi:format-list-bulleted"></ha-icon>Tutte le ricariche</div>
+      <div class="fcx-dhead"><span>Quando · dove</span><span>Costo · kWh</span></div>
+      ${mesi.map(m => `<div class="fcx-dm"><div class="fcx-dmt"><span>${fhEsc(m.nome.charAt(0).toUpperCase() + m.nome.slice(1))}</span>
+      <span>${m.n} ${m.n === 1 ? "ricarica" : "ricariche"} · ${f(m.kwh, 1)} kWh · <b>${fhEur(m.eur)}</b></span></div>${m.righe.map(riga).join("")}</div>`).join("")}
+      <div class="fcx-dfine"><span>Totale · ${T.n} ${T.n === 1 ? "ricarica" : "ricariche"}</span><span>${f(T.kwh, 1)} kWh · <b>${fhEur(T.eur)}</b></span></div>
+      ${o.puo ? `<div class="fcx-dnota">Tocca una ricarica per vedere i dettagli o cambiare il prezzo.</div>` : ""}</div>`
     : `<div class="fcx-txt">Nessuna ricarica registrata: la prossima la vede da sola.</div>`;
   // Quanta strada ci fai e confronto con la benzina
   let strada = "";
@@ -21761,10 +21772,11 @@ function fauDiarioRic(o) {
         <div><small>Ricariche</small><b>${T.n}</b></div>
         <div><small>Costo medio</small><b>${T.medio != null ? f(T.medio, 2) : "--"}<i>€/kWh</i></b></div></div>
       <div class="fcx-dnota">kWh dalla presa/colonnina (stima, o quelli della ricevuta se li hai scritti); in batteria circa ${f(kb, 1)} kWh.${T.daMettere ? ` ${T.daMettere === 1 ? "1 ricarica ha" : T.daMettere + " ricariche hanno"} il prezzo provvisorio (segnato con ~)${o.puo ? ": toccala e scrivi quanto hai pagato" : ""}.` : ""}</div>
-      ${strada}${esp}
       ${corpo}
+      ${strada}${esp}
       <div class="fcx-row uno"><button type="button" class="fcx-b si" data-no>Chiudi</button></div></div>`;
   document.body.appendChild(ov);
+  if (o.elenco) { const el = ov.querySelector("#fcx-elenco"); if (el) requestAnimationFrame(() => el.scrollIntoView({ block: "start" })); }
   const via = () => ov.remove();
   const be = ov.querySelector("[data-esperto]");
   if (be) be.onclick = async () => {
@@ -22926,12 +22938,12 @@ class FaberAutoConsumi extends FaberAuto {
       ses: ses ? { ini_min: ses.ini_min, ini_max: ses.ini_max, p0: ses.p0, pmax: ses.pmax, dove: ses.dove } : null,
       motM, motY, motDal: mot ? Object.keys(mot).sort()[0] || null : null, haStato: !!st };
   }
-  _ricDiario() {
+  _ricDiario(elenco) {
     const c = this._calcola();
     const rc = c ? c.rc : this._ricCalcola();
     if (!rc || !rc.lista) return;
     const e = c ? this._ricEsperto(c) : null;
-    fauDiarioRic({ rc, e, km: r => this._ricKm(r, e), puo: this._ricPuo(), apri: uid => this._ricApri(uid, true),
+    fauDiarioRic({ rc, e, elenco: !!elenco, km: r => this._ricKm(r, e), puo: this._ricPuo(), apri: uid => this._ricApri(uid, true),
       fmt: t => this._testoAI(t), ai: this._espAI || null, chiedi: c && this._espScript() ? () => this._espChiedi(c) : null });
   }
   // 30/12/26: km fatti con una ricarica = kWh entrati in batteria ÷ consumo elettrico
@@ -23078,6 +23090,9 @@ class FaberAutoConsumi extends FaberAuto {
     const S = rc.sempre;
     const diario = L.length ? `<button type="button" class="fac-rdia" data-ricdiario aria-label="Apri il diario delle ricariche">
       <ha-icon icon="mdi:notebook-outline"></ha-icon><span><b>Diario delle ricariche</b><small>${S.n} ${S.n === 1 ? "ricarica" : "ricariche"} · ${f(S.kwh, 1)} kWh · ${fhEur(S.eur)} in tutto</small></span>
+      <ha-icon class="fr" icon="mdi:chevron-right"></ha-icon></button>
+      <button type="button" class="fac-rdia" data-ricelenco aria-label="Vedi tutte le ricariche">
+      <ha-icon icon="mdi:format-list-bulleted"></ha-icon><span><b>Vedi tutte le ricariche</b><small>data, kWh, costo · totale ${fhEur(S.eur)}</small></span>
       <ha-icon class="fr" icon="mdi:chevron-right"></ha-icon></button>` : "";
     return `<div class="fau-sez"><h4>Ricariche</h4>${inCorso}${diario}${ult}${vuota}${altre ? `<div class="fac-rl">${altre}</div>` : ""}${piu}${tot}${mot}${nota}</div>`;
   }
@@ -23505,6 +23520,8 @@ class FaberAutoConsumi extends FaberAuto {
     this.querySelectorAll("[data-ric]").forEach(x => x.addEventListener("click", () => { fhVibra(6); this._ricApri(x.dataset.ric); }));
     const bdia = this.querySelector("[data-ricdiario]");
     if (bdia) bdia.addEventListener("click", () => { fhVibra(6); this._ricDiario(); });
+    const bel = this.querySelector("[data-ricelenco]");
+    if (bel) bel.addEventListener("click", () => { fhVibra(6); this._ricDiario(true); });
     const bt = this.querySelector("[data-rictutte]");
     if (bt) bt.addEventListener("click", () => { fhVibra(6); this._ricTutte = !this._ricTutte; this._firma = ""; this._update(); });
     this.querySelectorAll("[data-bvista]").forEach(x => x.addEventListener("click", () => {
