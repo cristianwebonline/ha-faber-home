@@ -8,7 +8,7 @@
  *  "panel" che contiene {"type":"custom:faber-home"} — voce propria nella
  *  barra laterale, nessuno YAML, nessun riavvio.
  */
-const FH_VERSION = "0.201.0";
+const FH_VERSION = "0.202.0";
 console.info(`%c FABER HOME %c v${FH_VERSION} `,
   "color:#1c1400;background:#ffb020;font-weight:700;border-radius:4px 0 0 4px",
   "color:var(--fh-c-soft,#ffe9c2);background:#1a1b21;border-radius:0 4px 4px 0");
@@ -21614,9 +21614,10 @@ function fauRicarica(o) {
   const vP = r.prezzoE != null && !usaTot ? f(r.prezzoE, 2) : "";
   const vT = usaTot ? f(r.pagato, 2) : "";
   ov.innerHTML = `<div class="fcx-box ric" role="dialog" aria-modal="true">
-      <div class="fcx-rtesta"><div class="fcx-ic"><ha-icon icon="${r.dove === "casa" ? "mdi:home-lightning-bolt" : "mdi:ev-station"}"></ha-icon></div>
+      <div class="fcx-dtesta"><div class="fcx-rtesta"><div class="fcx-ic"><ha-icon icon="${r.dove === "casa" ? "mdi:home-lightning-bolt" : "mdi:ev-station"}"></ha-icon></div>
         <div><div class="fcx-tit">Ricarica di ${fhEsc(giorno)}</div>
         <div class="fcx-txt">${r.conf ? "Prezzo confermato" : "Prezzo da mettere"}${r.modificato ? ` · cambiata da ${fhEsc(r.modificato.da || "")}` : ""}</div></div></div>
+        <button type="button" class="fcx-x" data-x aria-label="Chiudi"><ha-icon icon="mdi:close"></ha-icon></button></div>
       <div class="fcx-det">${det}</div>
       ${o.puo ? `
       <div class="fcx-seg" role="tablist"><button type="button" data-m="p" class="${usaTot ? "" : "on"}">Prezzo al kWh</button><button type="button" data-m="t" class="${usaTot ? "on" : ""}">Totale pagato</button></div>
@@ -21637,7 +21638,7 @@ function fauRicarica(o) {
   // o.dopo: aperta dal diario, alla chiusura si torna al diario (coi dati nuovi)
   const via = () => { ov.remove(); if (o.dopo) setTimeout(o.dopo, 350); };
   ov.onclick = e => { if (e.target === ov) via(); };
-  ov.querySelectorAll("[data-no]").forEach(b => b.onclick = via);
+  ov.querySelectorAll("[data-no],[data-x]").forEach(b => b.onclick = via);
   if (!o.puo) return;
   const q = s => ov.querySelector(s);
   const inV = q("[data-v]"), inK = q("[data-k]"), inN = q("[data-n]"), uni = q("[data-u]"), ris = q(".fcx-ris"), err = q(".fcx-err");
